@@ -1,0 +1,427 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { TeamRole } from "@prisma/client";
+import { z } from "zod";
+import {
+  isAuthGuardError,
+  requireTeamAdmin,
+  requireTeamMember,
+} from "@/lib/auth-guards";
+import { prisma } from "@/lib/prisma";
+import { dispatchTelegramAlert } from "@/lib/telegram";
+
+const idSchema = z.string().trim().min(1, "المعرف مطلوب.");
+const academicRoleSchema = z.enum(["MEMBER", "ADVISOR", "LEAD"]);
+
+const promoteMemberSchema = z.object({
+  teamMemberId: idSchema,
+  newRole: z.enum(TeamRole),
+  newAcademicRole: academicRoleSchema.optional(),
+});
+
+const updateMemberDetailsSchema = z.object({
+  teamMemberId: idSchema,
+  role: z.enum(TeamRole).optional(),
+  academicRole: academicRoleSchema.optional(),
+  customTitle: z.string().trim().max(120).nullable().optional(),
+  departmentId: z.string().trim().min(1).nullable().optional(),
+});
+
+const addMemberSchema = z.object({
+  teamId: idSchema,
+  email: z.string().trim().email("يرجى إدخال بريد إلكتروني صالح.").max(200),
+  role: z.enum(TeamRole).default(TeamRole.VOLUNTEER),
+  academicRole: academicRoleSchema.default("MEMBER"),
+  customTitle: z.string().trim().max(120).optional(),
+  departmentId: z.string().trim().min(1).nullable().optional(),
+});
+
+function formatActionError(error: unknown, fallback: string): string {
+  if (isAuthGuardError(error)) return error.message;
+  return fallback;
+}
+
+export interface RosterMemberItem {
+  id: string;
+  teamId: string;
+  userId: string;
+  role: TeamRole;
+  academicRole: string;
+  customTitle: string | null;
+  departmentId: string | null;
+  department: {
+    id: string;
+    name: string;
+  } | null;
+  team?: {
+    id: string;
+    name: string;
+    slug?: string;
+    teamType: string;
+    advisorEmail?: string | null;
+    isAdvisorVerified?: boolean;
+  } | null;
+  user: {
+    id: string;
+    name: string | null;
+    email: string;
+    avatarUrl: string | null;
+    totalVerifiedHours: number;
+    skills: any;
+    busyUntil?: Date | string | null;
+    busyReason?: string | null;
+    currentStreak: number;
+    maxStreak: number;
+    timelySubmissions: number;
+    fastestCompletionTime: number | null;
+    memberOfMonthCount: number;
+    xp: number;
+    badges: string | null;
+    activeOrganizationTitle?: string | null;
+  };
+  joinedAt: Date;
+}
+
+export async function getTeamRoster(
+  teamId: string,
+  options?: { take?: number; skip?: number }
+): Promise<{
+  success: boolean;
+  data: RosterMemberItem[];
+  error?: string;
+}> {
+  try {
+    const teamCtx = await requireTeamMember(teamId);
+
+    const members = await prisma.teamMember.findMany({
+      where: { teamId: teamCtx.teamId },
+      take: Math.min(Math.max(options?.take ?? 50, 1), 100),
+      skip: Math.max(options?.skip ?? 0, 0),
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatarUrl: true,
+            totalVerifiedHours: true,
+            skills: true,
+            busyUntil: true,
+            busyReason: true,
+            currentStreak: true,
+            maxStreak: true,
+            timelySubmissions: true,
+            fastestCompletionTime: true,
+            memberOfMonthCount: true,
+            xp: true,
+            badges: true,
+            activeOrganizationTitle: true,
+          },
+        },
+        department: true,
+        team: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            teamType: true,
+            advisorEmail: true,
+            isAdvisorVerified: true,
+          },
+        },
+      },
+      orderBy: { joinedAt: "asc" },
+    });
+
+    return { success: true, data: members as unknown as RosterMemberItem[] };
+  } catch (error: any) {
+    console.error("[getTeamRoster Error]", error);
+    return {
+      success: false,
+      data: [],
+      error: formatActionError(error, "تعذر جلب قائمة أعضاء الفريق."),
+    };
+  }
+}
+
+export async function promoteTeamMemberRole(
+  teamMemberId: string,
+  newRole: TeamRole,
+  newAcademicRole?: string
+) {
+  try {
+    const parsed = promoteMemberSchema.safeParse({
+      teamMemberId,
+      newRole,
+      newAcademicRole: newAcademicRole || undefined,
+    });
+
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "بيانات تحديث الرتبة غير صالحة.",
+      };
+    }
+
+    const targetMember = await prisma.teamMember.findUnique({
+      where: { id: parsed.data.teamMemberId },
+      select: {
+        id: true,
+        teamId: true,
+        role: true,
+        academicRole: true,
+        user: { select: { name: true, email: true } },
+      },
+    });
+
+    if (!targetMember) {
+      return { success: false, error: "العضو المحدد غير موجود." };
+    }
+
+    await requireTeamAdmin(targetMember.teamId);
+
+    const updated = await prisma.teamMember.update({
+      where: { id: parsed.data.teamMemberId },
+      data: {
+        role: parsed.data.newRole,
+        ...(parsed.data.newAcademicRole ? { academicRole: parsed.data.newAcademicRole } : {}),
+      },
+      include: {
+        department: true,
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          },
+        },
+      },
+    });
+
+    revalidatePath("/dashboard/members");
+    revalidatePath("/dashboard/team");
+    revalidatePath("/dashboard");
+
+    return {
+      success: true,
+      data: updated,
+      message: `تم تحديث رتبة العضو ${updated.user.name || updated.user.email} بنجاح.`,
+    };
+  } catch (error: any) {
+    console.error("[promoteTeamMemberRole Error]", error);
+    return { success: false, error: formatActionError(error, "تعذر تحديث رتبة العضو.") };
+  }
+}
+
+export async function updateTeamMemberDetails(
+  teamMemberId: string,
+  data: {
+    role?: TeamRole;
+    academicRole?: string;
+    customTitle?: string | null;
+    departmentId?: string | null;
+  }
+) {
+  try {
+    const parsed = updateMemberDetailsSchema.safeParse({
+      teamMemberId,
+      role: data.role,
+      academicRole: data.academicRole || undefined,
+      customTitle: data.customTitle,
+      departmentId: data.departmentId === "" ? null : data.departmentId,
+    });
+
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "بيانات تحديث العضو غير صالحة.",
+      };
+    }
+
+    const targetMember = await prisma.teamMember.findUnique({
+      where: { id: parsed.data.teamMemberId },
+      select: { teamId: true },
+    });
+
+    if (!targetMember) {
+      return { success: false, error: "العضو غير موجود." };
+    }
+
+    const adminCtx = await requireTeamAdmin(targetMember.teamId);
+
+    // Ensure department belongs to the same team to prevent cross-tenant assignment
+    if (parsed.data.departmentId) {
+      const dept = await prisma.teamDepartment.findFirst({
+        where: { id: parsed.data.departmentId, teamId: adminCtx.teamId },
+        select: { id: true },
+      });
+      if (!dept) {
+        return { success: false, error: "القسم المحدد لا يتبع هذا الفريق." };
+      }
+    }
+
+    const updated = await prisma.teamMember.update({
+      where: { id: parsed.data.teamMemberId },
+      data: {
+        ...(parsed.data.role ? { role: parsed.data.role } : {}),
+        ...(parsed.data.academicRole ? { academicRole: parsed.data.academicRole } : {}),
+        customTitle:
+          parsed.data.customTitle !== undefined ? parsed.data.customTitle || null : undefined,
+        departmentId:
+          parsed.data.departmentId !== undefined ? parsed.data.departmentId || null : undefined,
+      },
+      include: {
+        department: true,
+      },
+    });
+
+    revalidatePath("/dashboard/members");
+    revalidatePath("/dashboard/team");
+    revalidatePath("/dashboard/departments");
+
+    return { success: true, data: updated };
+  } catch (error: any) {
+    console.error("[updateTeamMemberDetails Error]", error);
+    return { success: false, error: formatActionError(error, "تعذر تحديث بيانات العضو.") };
+  }
+}
+
+export async function addMemberToTeam(input: {
+  teamId: string;
+  email: string;
+  role?: TeamRole;
+  academicRole?: string;
+  customTitle?: string;
+  departmentId?: string | null;
+}) {
+  try {
+    const parsed = addMemberSchema.safeParse({
+      teamId: input.teamId,
+      email: input.email,
+      role: input.role ?? TeamRole.VOLUNTEER,
+      academicRole: input.academicRole || "MEMBER",
+      customTitle: input.customTitle,
+      departmentId: input.departmentId === "" ? null : input.departmentId,
+    });
+
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || "بيانات إضافة العضو غير صالحة.",
+      };
+    }
+
+    const adminCtx = await requireTeamAdmin(parsed.data.teamId);
+
+    if (parsed.data.departmentId) {
+      const dept = await prisma.teamDepartment.findFirst({
+        where: { id: parsed.data.departmentId, teamId: adminCtx.teamId },
+        select: { id: true },
+      });
+      if (!dept) {
+        return { success: false, error: "القسم المحدد لا يتبع هذا الفريق." };
+      }
+    }
+
+    const email = parsed.data.email.toLowerCase();
+    const user = await prisma.user.findUnique({
+      where: { email },
+    });
+
+    if (!user) {
+      return {
+        success: false,
+        error: `لم يتم العثور على حساب مسجل بالبريد "${email}". يرجى تسجيل الحساب أولاً.`,
+      };
+    }
+
+    const existingMembership = await prisma.teamMember.findUnique({
+      where: {
+        teamId_userId: {
+          teamId: adminCtx.teamId,
+          userId: user.id,
+        },
+      },
+    });
+
+    if (existingMembership) {
+      return { success: false, error: "هذا المستخدم مسجل بالفعل ضمن أعضاء الفريق." };
+    }
+
+    const membership = await prisma.teamMember.create({
+      data: {
+        teamId: adminCtx.teamId,
+        userId: user.id,
+        role: parsed.data.role,
+        academicRole: parsed.data.academicRole,
+        customTitle: parsed.data.customTitle || null,
+        departmentId: parsed.data.departmentId || null,
+      },
+      include: {
+        user: true,
+        department: true,
+        team: true,
+      },
+    });
+
+    await dispatchTelegramAlert({
+      userId: user.id,
+      eventType: "VOLUNTEER_ACCEPTED",
+      payload: {
+        teamName: membership.team?.name || "فريقك",
+        volunteerName: user.name || user.email,
+      },
+    });
+
+    revalidatePath("/dashboard/members");
+    revalidatePath("/dashboard/team");
+    revalidatePath("/dashboard/departments");
+
+    return { success: true, data: membership };
+  } catch (error: any) {
+    console.error("[addMemberToTeam Error]", error);
+    return { success: false, error: formatActionError(error, "تعذر إضافة العضو إلى الفريق.") };
+  }
+}
+
+export async function removeTeamMember(teamMemberId: string) {
+  try {
+    const parsedId = idSchema.safeParse(teamMemberId);
+    if (!parsedId.success) {
+      return { success: false, error: "معرف العضو غير صالح." };
+    }
+
+    const member = await prisma.teamMember.findUnique({
+      where: { id: parsedId.data },
+      include: { team: true, user: true },
+    });
+
+    if (!member) {
+      return { success: false, error: "عضو الفريق غير موجود." };
+    }
+
+    await requireTeamAdmin(member.teamId);
+
+    await prisma.teamMember.delete({
+      where: { id: parsedId.data },
+    });
+
+    await dispatchTelegramAlert({
+      userId: member.userId,
+      eventType: "VOLUNTEER_REJECTED",
+      payload: {
+        teamName: member.team.name,
+      },
+    });
+
+    revalidatePath("/dashboard/members");
+    revalidatePath("/dashboard/team");
+    revalidatePath("/dashboard/departments");
+
+    return { success: true };
+  } catch (error: any) {
+    console.error("[removeTeamMember Error]", error);
+    return { success: false, error: formatActionError(error, "تعذر إزالة العضو من الفريق.") };
+  }
+}

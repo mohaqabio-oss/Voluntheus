@@ -1,0 +1,714 @@
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+  // Note: For SaaS MySQL pooling, ensure DATABASE_URL appends ?connection_limit=5
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// -----------------------------------------------------------------------------
+// ENUMS
+// -----------------------------------------------------------------------------
+
+enum GlobalRole {
+  MASTER_ADMIN
+  USER
+}
+
+enum TeamRole {
+  TEAM_ADMIN
+  VOLUNTEER
+}
+
+enum TeamType {
+  VOLUNTEER
+  SCIENTIFIC
+  ACADEMIC
+  COMMUNITY
+}
+
+enum InitiativeStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TaskStatus {
+  OPEN
+  ASSIGNED
+  IN_PROGRESS
+  IN_REVIEW
+  COMPLETED
+  REJECTED
+  CANCELLED
+}
+
+enum SubmissionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  DISPUTED
+}
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED_APPROVED
+  RESOLVED_REJECTED
+}
+
+enum ApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum CollaborationStatus {
+  PENDING
+  NEGOTIATING
+  ACTIVE
+  REJECTED
+  COMPLETED
+}
+
+enum ProposalStatus {
+  PENDING
+  REVIEWED
+}
+
+enum ProfileEntryType {
+  CERTIFICATE
+  COMPETITION
+  VOLUNTEERING
+}
+
+// -----------------------------------------------------------------------------
+// USER & IDENTITY
+// -----------------------------------------------------------------------------
+
+model User {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  name         String?
+  passwordHash String?    @map("password_hash")
+  avatarUrl    String?    @map("avatar_url") @db.VarChar(512)
+  globalRole   GlobalRole @default(USER) @map("global_role")
+
+  // Optional Google OAuth & Selective Sync
+  googleId        String? @unique @map("google_id")
+  googleEmail     String? @map("google_email")
+  googleAvatarUrl String? @map("google_avatar_url") @db.VarChar(512)
+  useGoogleAvatar Boolean @default(false) @map("use_google_avatar")
+  showGoogleEmail Boolean @default(false) @map("show_google_email")
+
+  // Optional Public Contact
+  publicEmail       String? @map("public_email") @db.VarChar(180)
+  publicPhone       String? @map("public_phone") @db.VarChar(40)
+  showPublicContact Boolean @default(false) @map("show_public_contact")
+
+  // Telegram Notifications Integration
+  telegramChatId               String? @unique @map("telegram_chat_id")
+  telegramUsername             String? @map("telegram_username")
+  telegramNotificationsEnabled Boolean @default(true) @map("telegram_notifications_enabled")
+
+  // Public Portfolio Profile
+  portfolioSlug      String?  @unique @map("portfolio_slug")
+  headline           String?
+  bio                String?  @db.Text
+  skills             Json?
+  isPortfolioPublic  Boolean  @default(false) @map("is_portfolio_public")
+  totalVerifiedHours Float    @default(0.0) @map("total_verified_hours")
+
+  // Out of Office / Busy Status
+  busyUntil          DateTime? @map("busy_until")
+  busyReason         String?   @map("busy_reason")
+
+  // Gamification & Civic Badges
+  xp                 Int       @default(0)
+  badges             String?   @db.Text
+  activeOrganizationTitle String? @map("active_organization_title")
+  currentStreak      Int       @default(0) @map("current_streak")
+  maxStreak          Int       @default(0) @map("max_streak")
+  timelySubmissions  Int       @default(0) @map("timely_submissions")
+  fastestCompletionTime Int?   @map("fastest_completion_time") // in minutes
+  memberOfMonthCount Int       @default(0) @map("member_of_month_count")
+
+  emailVerified DateTime? @map("email_verified")
+
+  // Relations
+  memberships         TeamMember[]
+  createdInitiatives  Initiative[]     @relation("InitiativeCreator")
+  createdTasks        Task[]           @relation("TaskCreator")
+  assignedTasks       Task[]           @relation("TaskAssignee")
+  taskSubmissions     TaskSubmission[] @relation("VolunteerSubmissions")
+  reviewedSubmissions TaskSubmission[] @relation("ReviewerSubmissions")
+  disputedSubmissions TaskSubmission[] @relation("DisputeInitiator")
+  taskComments        TaskComment[]
+  certificates        Certificate[]
+  reviews             Review[]
+  feedbacks           PlatformFeedback[]
+  applications        TeamApplication[]
+  collaborationNegotiations CollaborationNegotiation[]
+  memberProposals     MemberProposal[]
+  profileEntries      ProfileEntry[]
+  profileLinks        ProfileLink[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("users")
+}
+
+// -----------------------------------------------------------------------------
+// TEAM & TENANCY
+// -----------------------------------------------------------------------------
+
+model Team {
+  id          String  @id @default(cuid())
+  name        String
+  slug        String  @unique
+  description String? @db.Text
+  logoUrl      String?  @map("logo_url") @db.VarChar(512)
+  signatureUrl String?  @map("signature_url") @db.VarChar(512)
+  brandColor   String   @default("#1E293B") @map("brand_color")
+  website      String?
+  isVerified   Boolean  @default(false) @map("is_verified")
+  categoryId   String?  @map("category_id")
+  category     TeamCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  // Academic & Team Differentiation
+  teamType          TeamType @default(VOLUNTEER) @map("team_type")
+  advisorEmail      String?  @map("advisor_email")
+  isAdvisorVerified Boolean  @default(false) @map("is_advisor_verified")
+
+  // Applications
+  isOpenForApplications Boolean @default(false) @map("is_open_for_applications")
+
+  // Optional Public Contact
+  publicEmail       String? @map("public_email") @db.VarChar(180)
+  publicPhone       String? @map("public_phone") @db.VarChar(40)
+  showPublicContact Boolean @default(false) @map("show_public_contact")
+
+  members         TeamMember[]
+  departments     TeamDepartment[]
+  initiatives     Initiative[]
+  tasks           Task[]
+  certificates    Certificate[]
+  reviews         Review[]
+  applications    TeamApplication[]
+  customQuestions TeamCustomQuestion[]
+  projects        TeamProject[]
+  sentCollaborations     Collaboration[]  @relation("SentCollaborations")
+  receivedCollaborations Collaboration[]  @relation("ReceivedCollaborations")
+  receivedProposals      MemberProposal[]
+  profileEntries         ProfileEntry[]
+  profileLinks           ProfileLink[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([categoryId], map: "teams_category_id_fkey")
+  @@map("teams")
+}
+
+// -----------------------------------------------------------------------------
+// TEAM PROJECTS & PORTFOLIO
+// -----------------------------------------------------------------------------
+
+model TeamProject {
+  id          String   @id @default(cuid())
+  teamId      String   @map("team_id")
+  team        Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  title       String
+  description String   @db.Text
+  links       Json?
+
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([teamId], map: "team_projects_team_id_fkey")
+  @@map("team_projects")
+}
+
+// -----------------------------------------------------------------------------
+// TESTIMONIALS & REVIEWS
+// -----------------------------------------------------------------------------
+
+model Review {
+  id         String   @id @default(cuid())
+  teamId     String   @map("team_id")
+  team       Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  userId     String?  @map("user_id")
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  authorName String?  @map("author_name")
+  rating     Int      @default(5)
+  content    String   @db.Text
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([teamId], map: "reviews_team_id_fkey")
+  @@index([userId], map: "reviews_user_id_fkey")
+  @@map("reviews")
+}
+
+model TeamCategory {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  teams     Team[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("team_categories")
+}
+
+model TeamDepartment {
+  id        String       @id @default(cuid())
+  name      String
+  teamId    String       @map("team_id")
+  team      Team         @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  members   TeamMember[]
+  tasks     Task[]
+
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+
+  @@unique([teamId, name])
+  @@map("team_departments")
+}
+
+model TeamMember {
+  id           String          @id @default(cuid())
+  teamId       String          @map("team_id")
+  userId       String          @map("user_id")
+  role         TeamRole        @default(VOLUNTEER)
+  customTitle  String?         @map("custom_title")
+  academicRole String          @default("MEMBER") @map("academic_role") // 'MEMBER', 'ADVISOR', 'LEAD'
+  departmentId String?         @map("department_id")
+  department   TeamDepartment? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  joinedAt DateTime @default(now()) @map("joined_at")
+
+  @@unique([teamId, userId])
+  @@index([teamId, userId])
+  @@index([teamId])
+  @@index([userId], map: "team_members_user_id_fkey")
+  @@index([departmentId], map: "team_members_department_id_fkey")
+  @@map("team_members")
+}
+
+// -----------------------------------------------------------------------------
+// INITIATIVES & EVENTS
+// -----------------------------------------------------------------------------
+
+model Initiative {
+  id     String @id @default(cuid())
+  teamId String @map("team_id")
+  team   Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  title       String
+  slug        String
+  description String?          @db.Text
+  bannerUrl   String?          @map("banner_url")
+  status      InitiativeStatus @default(DRAFT)
+
+  startDate DateTime? @map("start_date")
+  endDate   DateTime? @map("end_date")
+
+  createdById String? @map("created_by_id")
+  createdBy   User?   @relation("InitiativeCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  tasks Task[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([teamId, slug])
+  @@index([teamId])
+  @@index([status])
+  @@index([createdById], map: "initiatives_created_by_id_fkey")
+  @@map("initiatives")
+}
+
+// -----------------------------------------------------------------------------
+// TASKS
+// -----------------------------------------------------------------------------
+
+model Task {
+  id               String          @id @default(cuid())
+  teamId           String?         @map("team_id")
+  team             Team?           @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  departmentId     String?         @map("department_id")
+  department       TeamDepartment? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  initiativeId     String          @map("initiative_id")
+  parentInitiative Initiative      @relation(fields: [initiativeId], references: [id], onDelete: Cascade)
+  initiative       String?
+
+  title          String
+  description    String       @db.Text
+  estimatedHours Float        @map("estimated_hours")
+  deadline       DateTime?
+  priority       TaskPriority @default(MEDIUM)
+  status         TaskStatus   @default(ASSIGNED)
+
+  // Direct Submission & Review Fields
+  submissionText   String?      @db.Text @map("submission_text")
+  submissionUrl    String?      @db.Text @map("submission_url")
+  rejectionReason  String?      @db.Text @map("rejection_reason")
+
+  // Hours Dispute Fields
+  isHoursDisputed  Boolean      @default(false) @map("is_hours_disputed")
+  actualHoursSpent Float?       @map("actual_hours_spent")
+  disputeReason    String?      @db.Text @map("dispute_reason")
+
+  // Automated Deadline Reminder Flags
+  reminder12hSent Boolean      @default(false) @map("reminder_12h_sent")
+  reminder6hSent  Boolean      @default(false) @map("reminder_6h_sent")
+
+  createdById String? @map("created_by_id")
+  createdBy   User?   @relation("TaskCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  assignedToId String? @map("assigned_to_id")
+  assignedTo   User?   @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  // Recurring Routine Configuration
+  isWeeklyRoutine Boolean      @default(false) @map("is_weekly_routine")
+  dayOfWeek       Int?         @map("day_of_week") // 0 = Sun, 1 = Mon, ..., 6 = Sat
+
+  // Open Shift / Self-Serve Task
+  isOpenShift     Boolean      @default(false) @map("is_open_shift")
+
+  submissions TaskSubmission[]
+  comments    TaskComment[]
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([teamId, status, deadline])
+  @@index([assignedToId, status])
+  @@index([departmentId, status])
+  @@index([initiativeId], map: "tasks_initiative_id_fkey")
+  @@index([assignedToId], map: "tasks_assigned_to_id_fkey")
+  @@index([createdById], map: "tasks_created_by_id_fkey")
+  @@index([status])
+  @@index([priority])
+  @@index([deadline])
+  @@index([isWeeklyRoutine])
+  @@index([isOpenShift])
+  @@map("tasks")
+}
+
+// -----------------------------------------------------------------------------
+// TASK SUBMISSIONS & HOUR DISPUTES
+// -----------------------------------------------------------------------------
+
+model TaskSubmission {
+  id     String @id @default(cuid())
+  taskId String @map("task_id")
+  task   Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  volunteerId String @map("volunteer_id")
+  volunteer   User   @relation("VolunteerSubmissions", fields: [volunteerId], references: [id], onDelete: Cascade)
+
+  submittedHours Float    @map("submitted_hours")
+  approvedHours  Float?   @map("approved_hours")
+  notes          String?  @db.Text
+  links          Json?
+  attachmentUrls Json?    @map("attachment_urls")
+
+  status              SubmissionStatus @default(PENDING)
+  showcaseInPortfolio Boolean          @default(true) @map("showcase_in_portfolio")
+
+  // Review Details
+  reviewedById     String?   @map("reviewed_by_id")
+  reviewedBy       User?     @relation("ReviewerSubmissions", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt       DateTime? @map("reviewed_at")
+  reviewerFeedback String?   @map("reviewer_feedback") @db.Text
+
+  // Dispute Mechanism
+  disputedById           String?        @map("disputed_by_id")
+  disputedBy             User?          @relation("DisputeInitiator", fields: [disputedById], references: [id], onDelete: SetNull)
+  disputeReason          String?        @map("dispute_reason") @db.Text
+  disputeStatus          DisputeStatus? @map("dispute_status")
+  disputeResolutionNotes String?        @map("dispute_resolution_notes") @db.Text
+  disputedAt             DateTime?      @map("disputed_at")
+  resolvedAt             DateTime?      @map("resolved_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([taskId], map: "task_submissions_task_id_fkey")
+  @@index([volunteerId], map: "task_submissions_volunteer_id_fkey")
+  @@index([reviewedById], map: "task_submissions_reviewed_by_id_fkey")
+  @@index([disputedById], map: "task_submissions_disputed_by_id_fkey")
+  @@index([status])
+  @@index([disputeStatus])
+  @@index([createdAt])
+  @@map("task_submissions")
+}
+
+// -----------------------------------------------------------------------------
+// TASK-BASED THREADED COMMUNICATION
+// -----------------------------------------------------------------------------
+
+model TaskComment {
+  id     String @id @default(cuid())
+  taskId String @map("task_id")
+  task   Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  authorId String @map("author_id")
+  author   User   @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  // Self-referencing relation for nested/threaded replies
+  parentId String?       @map("parent_id")
+  parent   TaskComment?  @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies  TaskComment[] @relation("CommentReplies")
+
+  content        String @db.Text
+  attachmentUrls Json?  @map("attachment_urls")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([taskId], map: "task_comments_task_id_fkey")
+  @@index([authorId], map: "task_comments_author_id_fkey")
+  @@index([parentId], map: "task_comments_parent_id_fkey")
+  @@map("task_comments")
+}
+
+// -----------------------------------------------------------------------------
+// MASTER ADMIN SETTINGS & STATIC CONTENT CMS
+// -----------------------------------------------------------------------------
+
+model MasterAdminSettings {
+  id           String  @id @default("default")
+  platformName String  @default("Voluntheus") @map("platform_name")
+  supportEmail String? @map("support_email")
+
+  // Static CMS Markdown/HTML Pages
+  termsOfUse    String? @map("terms_of_use") @db.Text
+  privacyPolicy String? @map("privacy_policy") @db.Text
+  aboutUs       String? @map("about_us") @db.Text
+
+  announcementBanner String? @map("announcement_banner")
+  isRegistrationOpen Boolean @default(true) @map("is_registration_open")
+
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("master_admin_settings")
+}
+
+model LandingPageSettings {
+  id                 String   @id @default("default")
+  heroTitle          String   @default("Coordinate. Verify. Showcase.") @map("hero_title")
+  heroSubtitle       String?  @map("hero_subtitle") @db.Text
+  aboutPlatformText  String?  @map("about_platform_text") @db.Text
+  foundersJson       Json?    @map("founders_json")
+  customShortcutUrl  String?  @map("custom_shortcut_url")
+  customShortcutText String?  @map("custom_shortcut_text")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@map("landing_page_settings")
+}
+
+// -----------------------------------------------------------------------------
+// CERTIFICATES & PUBLIC VERIFICATION
+// -----------------------------------------------------------------------------
+
+model Certificate {
+  id               String   @id @default(cuid())
+  userId           String   @map("user_id")
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  teamId           String   @map("team_id")
+  team             Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  hoursEarned      Float    @map("hours_earned")
+  issueDate        DateTime @default(now()) @map("issue_date")
+  uniqueVerifyCode String   @unique @map("unique_verify_code")
+  title            String?  @default("Certificate of Community Contribution")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([teamId], map: "certificates_team_id_fkey")
+  @@index([userId], map: "certificates_user_id_fkey")
+  @@map("certificates")
+}
+
+// -----------------------------------------------------------------------------
+// PLATFORM FEEDBACK & INBOX
+// -----------------------------------------------------------------------------
+
+model PlatformFeedback {
+  id          String   @id @default(cuid())
+  message     String   @db.Text
+  isAnonymous Boolean  @default(false) @map("is_anonymous")
+  userId      String?  @map("user_id")
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([userId], map: "platform_feedback_user_id_fkey")
+  @@map("platform_feedback")
+}
+
+// -----------------------------------------------------------------------------
+// TEAM APPLICATIONS & GOOGLE FORMS ALTERNATIVE
+// -----------------------------------------------------------------------------
+
+model TeamApplication {
+  id            String   @id @default(cuid())
+  teamId        String   @map("team_id")
+  team          Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  userId        String   @map("user_id")
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name          String
+  age           Int
+  studyStage    String   @map("study_stage")
+  specialty     String?
+  reason        String   @db.Text
+  customAnswers Json?             @map("custom_answers")
+  status        ApplicationStatus @default(PENDING)
+  createdAt     DateTime          @default(now()) @map("created_at")
+
+  @@index([teamId], map: "team_applications_team_id_fkey")
+  @@index([userId], map: "team_applications_user_id_fkey")
+  @@map("team_applications")
+}
+
+model TeamCustomQuestion {
+  id         String   @id @default(cuid())
+  teamId     String   @map("team_id")
+  team       Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  question   String
+  isRequired Boolean  @default(true) @map("is_required")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([teamId], map: "team_custom_questions_team_id_fkey")
+  @@map("team_custom_questions")
+}
+
+// -----------------------------------------------------------------------------
+// B2B COLLABORATIONS & CONTRACTS
+// -----------------------------------------------------------------------------
+
+model Collaboration {
+  id                String   @id @default(cuid())
+  senderTeamId      String   @map("sender_team_id")
+  senderTeam        Team     @relation("SentCollaborations", fields: [senderTeamId], references: [id], onDelete: Cascade)
+  receiverTeamId    String   @map("receiver_team_id")
+  receiverTeam      Team                @relation("ReceivedCollaborations", fields: [receiverTeamId], references: [id], onDelete: Cascade)
+  status            CollaborationStatus @default(PENDING)
+  collaborationType String              @map("collaboration_type") // DURATION (Months), PROJECTS (Count)
+  metricValue       Int      @map("metric_value")
+  title             String
+  description       String   @db.Text
+  terms             String   @db.Text
+  notes             String?  @db.Text
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  negotiations      CollaborationNegotiation[]
+
+  @@index([senderTeamId])
+  @@index([receiverTeamId])
+  @@index([status])
+  @@map("collaborations")
+}
+
+model CollaborationNegotiation {
+  id              String        @id @default(cuid())
+  collaborationId String        @map("collaboration_id")
+  collaboration   Collaboration @relation(fields: [collaborationId], references: [id], onDelete: Cascade)
+  senderUserId    String        @map("sender_user_id")
+  senderUser      User          @relation(fields: [senderUserId], references: [id], onDelete: Cascade)
+  message         String        @db.Text
+  isObjection     Boolean       @default(false) @map("is_objection")
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  @@index([collaborationId])
+  @@index([senderUserId])
+  @@map("collaboration_negotiations")
+}
+
+// -----------------------------------------------------------------------------
+// B2C INDIVIDUAL PROPOSALS
+// -----------------------------------------------------------------------------
+
+model MemberProposal {
+  id              String   @id @default(cuid())
+  senderUserId    String   @map("sender_user_id")
+  senderUser      User     @relation(fields: [senderUserId], references: [id], onDelete: Cascade)
+  receiverTeamId  String   @map("receiver_team_id")
+  receiverTeam    Team     @relation(fields: [receiverTeamId], references: [id], onDelete: Cascade)
+  title           String
+  description     String   @db.Text
+  externalContact String         @map("external_contact")
+  status          ProposalStatus @default(PENDING)
+  createdAt       DateTime       @default(now()) @map("created_at")
+
+  @@index([receiverTeamId])
+  @@index([senderUserId])
+  @@index([status])
+  @@map("member_proposals")
+}
+
+// -----------------------------------------------------------------------------
+// RICH PERSONAL & TEAM PROFILE SHOWCASE (FEATURE B)
+// -----------------------------------------------------------------------------
+
+model ProfileEntry {
+  id            String           @id @default(cuid())
+  userId        String?          @map("user_id")
+  teamId        String?          @map("team_id")
+  type          ProfileEntryType
+  title         String           @db.VarChar(180)
+  organization  String           @db.VarChar(180)
+  badgeOrRank   String?          @map("badge_or_rank") @db.VarChar(120)
+  startDate     DateTime?        @map("start_date")
+  endDate       DateTime?        @map("end_date")
+  isCurrent     Boolean          @default(false) @map("is_current")
+  hours         Int?
+  credentialUrl String?          @map("credential_url") @db.VarChar(512)
+  description   String?          @db.Text
+  sortOrder     Int              @default(0) @map("sort_order")
+  createdAt     DateTime         @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team Team? @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@index([teamId, type])
+  @@map("profile_entries")
+}
+
+model ProfileLink {
+  id        String  @id @default(cuid())
+  userId    String? @map("user_id")
+  teamId    String? @map("team_id")
+  label     String  @db.VarChar(80)
+  url       String  @db.VarChar(512)
+  platform  String  @db.VarChar(40)
+  sortOrder Int     @default(0) @map("sort_order")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team Team? @relation(fields: [teamId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([teamId])
+  @@map("profile_links")
+}
+
