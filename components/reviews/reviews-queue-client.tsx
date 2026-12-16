@@ -30,7 +30,12 @@ import {
 } from "@/lib/actions/tasks";
 import { DisputeResolutionModal } from "@/components/tasks/dispute-resolution-modal";
 import { TaskDetailDrawer } from "@/components/tasks/task-detail-drawer";
+import {
+  DeliverableLinksList,
+  StructuredReportBox,
+} from "@/components/tasks/deliverables-display";
 import { formatArabicDate } from "@/lib/arabic-labels";
+import type { DeliverableLinkItem } from "@/lib/task-deliverables";
 
 export interface ReviewQueueItem {
   kind: "SUBMISSION" | "TASK_ONLY";
@@ -44,7 +49,9 @@ export interface ReviewQueueItem {
   hoursClaimed: number;
   estimatedHours: number;
   notes: string | null;
+  structuredReport: string | null;
   links: string[];
+  deliverableLinks: DeliverableLinkItem[];
   submittedAt: string | null;
 }
 
@@ -246,28 +253,14 @@ export function ReviewsQueueClient({
                       </span>
                     </div>
 
-                    {item.notes && (
-                      <p className="text-xs text-[#475569] bg-[#F8FAFC] rounded-xl p-3 border border-[#E2E8F0]">
-                        {item.notes}
-                      </p>
-                    )}
+                    <StructuredReportBox
+                      report={item.structuredReport || item.notes}
+                    />
 
-                    {item.links.length > 0 && (
-                      <div className="flex flex-wrap gap-2">
-                        {item.links.map((link, idx) => (
-                          <a
-                            key={idx}
-                            href={link}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#F0FDFA] border border-[#CCFBF1] px-2.5 py-1 text-[11px] font-semibold text-[#0F766E]"
-                          >
-                            <ExternalLink className="h-3 w-3" />
-                            <span>إثبات #{idx + 1}</span>
-                          </a>
-                        ))}
-                      </div>
-                    )}
+                    <DeliverableLinksList
+                      links={item.deliverableLinks}
+                      compact
+                    />
 
                     <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#E2E8F0]">
                       <button
@@ -328,7 +321,7 @@ export function ReviewsQueueClient({
                             </p>
                           </td>
 
-                          <td className="px-4 py-3.5 max-w-[300px]">
+                          <td className="px-4 py-3.5 max-w-[340px]">
                             <button
                               type="button"
                               onClick={() => setDrawerTaskId(item.taskId)}
@@ -336,8 +329,10 @@ export function ReviewsQueueClient({
                             >
                               {item.taskTitle}
                             </button>
-                            <p className="text-[11px] text-[#475569] truncate mt-0.5">
-                              {item.notes || item.initiativeTitle}
+                            <p className="text-[11px] text-[#475569] whitespace-pre-wrap line-clamp-3 mt-1 leading-relaxed">
+                              {item.structuredReport ||
+                                item.notes ||
+                                item.initiativeTitle}
                             </p>
                           </td>
 
@@ -351,24 +346,16 @@ export function ReviewsQueueClient({
                             </span>
                           </td>
 
-                          <td className="px-4 py-3.5 text-center">
-                            {item.links.length > 0 ? (
-                              <div className="flex flex-wrap justify-center gap-1">
-                                {item.links.map((link, idx) => (
-                                  <a
-                                    key={idx}
-                                    href={link}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="inline-flex items-center gap-1 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] hover:border-[#0D9488] px-2 py-1 text-[11px] font-semibold text-[#0F766E]"
-                                  >
-                                    <ExternalLink className="h-3 w-3" />
-                                    <span>رابط #{idx + 1}</span>
-                                  </a>
-                                ))}
-                              </div>
+                          <td className="px-4 py-3.5 min-w-[220px]">
+                            {item.deliverableLinks.length > 0 ? (
+                              <DeliverableLinksList
+                                links={item.deliverableLinks}
+                                compact
+                              />
                             ) : (
-                              <span className="text-[#94A3B8]">—</span>
+                              <span className="text-[#94A3B8] block text-center">
+                                —
+                              </span>
                             )}
                           </td>
 

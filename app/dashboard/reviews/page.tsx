@@ -13,6 +13,7 @@ import {
   type DisputeQueueItem,
 } from "@/components/reviews/reviews-queue-client";
 import { WorkspaceTableSkeleton } from "@/components/dashboard/skeletons";
+import { parseDeliverableLinks } from "@/lib/task-deliverables";
 
 async function ReviewsQueueLoader() {
   const { authenticated, hasTeamAccess, context } = await loadShellContext();
@@ -48,6 +49,10 @@ async function ReviewsQueueLoader() {
   const coveredTaskIds = new Set<string>();
   const pendingItems: ReviewQueueItem[] = standardPendingSubs.map((sub: any) => {
     coveredTaskIds.add(sub.taskId);
+    const parsedDeliverables = parseDeliverableLinks(
+      sub.deliverableLinks,
+      sub.links
+    );
     return {
       kind: "SUBMISSION",
       id: sub.id,
@@ -61,7 +66,9 @@ async function ReviewsQueueLoader() {
       hoursClaimed: sub.submittedHours,
       estimatedHours: sub.task?.estimatedHours || sub.submittedHours,
       notes: sub.notes || null,
+      structuredReport: sub.structuredReport || sub.notes || null,
       links: Array.isArray(sub.links) ? (sub.links as string[]) : [],
+      deliverableLinks: parsedDeliverables,
       submittedAt: sub.createdAt ? new Date(sub.createdAt).toISOString() : null,
     };
   });
@@ -73,6 +80,7 @@ async function ReviewsQueueLoader() {
       : [];
   for (const task of rawInReviewTasks as any[]) {
     if (coveredTaskIds.has(task.id)) continue;
+    const legacyLinks = task.submissionUrl ? [task.submissionUrl] : [];
     pendingItems.push({
       kind: "TASK_ONLY",
       id: task.id,
@@ -86,7 +94,10 @@ async function ReviewsQueueLoader() {
       hoursClaimed: task.actualHoursSpent || task.estimatedHours || 1,
       estimatedHours: task.estimatedHours || 1,
       notes: task.submissionText || "تم إرسال المهمة للمراجعة عبر تليجرام.",
-      links: task.submissionUrl ? [task.submissionUrl] : [],
+      structuredReport:
+        task.submissionText || "تم إرسال المهمة للمراجعة عبر تليجرام.",
+      links: legacyLinks,
+      deliverableLinks: parseDeliverableLinks(null, legacyLinks),
       submittedAt: task.updatedAt ? new Date(task.updatedAt).toISOString() : null,
     });
   }

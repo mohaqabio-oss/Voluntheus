@@ -7,10 +7,15 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const { authenticated, hasTeamAccess, context } = await loadShellContext();
+  const { authenticated, hasTeamAccess, isOfficialSupervisor, context } =
+    await loadShellContext();
 
   if (!authenticated) {
     redirect("/login");
+  }
+
+  if (isOfficialSupervisor) {
+    redirect("/oversight");
   }
 
   if (!hasTeamAccess || !context) {

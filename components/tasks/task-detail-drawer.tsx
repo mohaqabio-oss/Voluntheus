@@ -27,6 +27,15 @@ import {
 } from "@/lib/actions/tasks";
 import { SubmitWorkModal } from "@/components/tasks/submit-work-modal";
 import {
+  AcceptanceChecklistDisplay,
+  DeliverableLinksList,
+  StructuredReportBox,
+} from "@/components/tasks/deliverables-display";
+import {
+  parseChecklistItems,
+  parseDeliverableLinks,
+} from "@/lib/task-deliverables";
+import {
   formatArabicDate,
   getTaskPriorityLabel,
   getTaskPriorityStyle,
@@ -259,6 +268,14 @@ export function TaskDetailDrawer({
                     </p>
                   </div>
 
+                  {/* Acceptance Checklist */}
+                  <AcceptanceChecklistDisplay
+                    items={parseChecklistItems(task.checklistItems)}
+                    isSubmittedOrCompleted={
+                      task.status === "IN_REVIEW" || task.status === "COMPLETED"
+                    }
+                  />
+
                   {/* Metadata Grid */}
                   <div className="grid grid-cols-2 gap-3 text-xs">
                     <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 space-y-1">
@@ -416,24 +433,36 @@ export function TaskDetailDrawer({
                   )}
 
                   {/* Latest Submission Summary */}
-                  {task.submissions && task.submissions.length > 0 && (
-                    <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-2">
-                      <h4 className="text-xs font-bold text-[#0F172A]">
-                        آخر تسليم مسجل
-                      </h4>
-                      <div className="text-xs text-[#475569] space-y-1">
-                        <p>
-                          الساعات المقدمة:{" "}
-                          <strong className="text-[#0F172A] tabular-nums">
-                            {task.submissions[0].submittedHours} ساعة
-                          </strong>
-                        </p>
-                        {task.submissions[0].notes && (
-                          <p className="bg-[#F8FAFC] p-2.5 rounded-lg border border-[#E2E8F0] text-[#0F172A]">
-                            {task.submissions[0].notes}
-                          </p>
+                  {((task.submissions && task.submissions.length > 0) ||
+                    task.submissionText ||
+                    task.submissionUrl) && (
+                    <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-bold text-[#0F172A]">
+                          آخر تسليم مسجل
+                        </h4>
+                        {task.submissions?.[0] && (
+                          <span className="rounded-full bg-[#F0FDFA] border border-[#CCFBF1] px-2.5 py-0.5 text-[11px] font-bold text-[#0D9488] tabular-nums">
+                            {task.submissions[0].submittedHours} ساعة مقدمة
+                          </span>
                         )}
                       </div>
+
+                      <StructuredReportBox
+                        report={
+                          task.submissions?.[0]?.structuredReport ||
+                          task.submissions?.[0]?.notes ||
+                          task.submissionText
+                        }
+                      />
+
+                      <DeliverableLinksList
+                        links={parseDeliverableLinks(
+                          task.submissions?.[0]?.deliverableLinks,
+                          task.submissions?.[0]?.links ||
+                            (task.submissionUrl ? [task.submissionUrl] : [])
+                        )}
+                      />
                     </div>
                   )}
                 </>
@@ -451,7 +480,9 @@ export function TaskDetailDrawer({
             id: task.id,
             title: task.title,
             estimatedHours: task.estimatedHours,
+            checklistItems: parseChecklistItems(task.checklistItems),
           }}
+          teamDriveFolderUrl={task.parentInitiative?.team?.driveFolderUrl || null}
           volunteerId={currentUserId}
           onSuccess={() => {
             setShowSubmitModal(false);

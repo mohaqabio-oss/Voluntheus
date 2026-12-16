@@ -6,8 +6,8 @@ import { z } from "zod";
 import {
   isAuthGuardError,
   requireSession,
-  requireTeamAdmin,
   requireTeamMember,
+  requireTeamPermission,
 } from "@/lib/auth-guards";
 import { prisma } from "@/lib/prisma";
 import { getTeamCacheTag } from "@/lib/server/public-cache";
@@ -75,7 +75,7 @@ export async function getAdminTeamsForUser() {
     const memberships = await prisma.teamMember.findMany({
       where: {
         userId: auth.userId,
-        role: TeamRole.TEAM_ADMIN,
+        role: { in: [TeamRole.TEAM_OWNER, TeamRole.TEAM_ADMIN] },
       },
       include: {
         team: {
@@ -147,7 +147,10 @@ export async function createTeamProject(input: {
       };
     }
 
-    const adminCtx = await requireTeamAdmin(parsed.data.teamId);
+    const adminCtx = await requireTeamPermission(
+      "canManageProjects",
+      parsed.data.teamId
+    );
 
     const project = await prisma.teamProject.create({
       data: {
@@ -197,7 +200,10 @@ export async function updateTeamProject(input: {
       return { success: false, error: "المشروع غير موجود." };
     }
 
-    const adminCtx = await requireTeamAdmin(existing.teamId);
+    const adminCtx = await requireTeamPermission(
+      "canManageProjects",
+      existing.teamId
+    );
 
     const updated = await prisma.teamProject.update({
       where: { id: existing.id },
@@ -238,7 +244,10 @@ export async function deleteTeamProject(id: string, teamId: string) {
       return { success: false, error: "المشروع غير موجود." };
     }
 
-    const adminCtx = await requireTeamAdmin(existing.teamId);
+    const adminCtx = await requireTeamPermission(
+      "canManageProjects",
+      existing.teamId
+    );
 
     await prisma.teamProject.delete({
       where: { id: existing.id },

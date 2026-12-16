@@ -1,9 +1,14 @@
 import React, { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { loadShellContext } from "@/lib/server/shell-context";
+import { requireTeamMember } from "@/lib/auth-guards";
 import { getTeamRoster } from "@/lib/actions/team-management";
 import { getTeamDepartments } from "@/lib/actions/departments";
 import { getTeamWorkload } from "@/lib/actions/tasks";
+import {
+  ALL_TEAM_PERMISSIONS,
+  getEffectiveTeamPermissions,
+} from "@/lib/team-permissions";
 import {
   TeamWorkspaceClient,
   type TeamMemberRow,
@@ -30,7 +35,8 @@ async function TeamWorkspaceLoader() {
 
   const teamId = context.activeTeam.id;
 
-  const [rosterRes, deptsRes, workloadRes] = await Promise.all([
+  const [callerCtx, rosterRes, deptsRes, workloadRes] = await Promise.all([
+    requireTeamMember(teamId),
     getTeamRoster(teamId, { take: 100 }),
     getTeamDepartments(teamId),
     getTeamWorkload(teamId),
@@ -49,6 +55,7 @@ async function TeamWorkspaceLoader() {
           id: m.id,
           userId: m.userId,
           role: m.role,
+          permissions: getEffectiveTeamPermissions(m.role, false, m.permissions),
           academicRole: m.academicRole,
           customTitle: m.customTitle,
           departmentId: m.departmentId,
@@ -82,6 +89,13 @@ async function TeamWorkspaceLoader() {
       teamId={teamId}
       teamName={context.activeTeam.name}
       teamSlug={context.activeTeam.slug}
+      callerRole={callerCtx.role}
+      callerIsTeamOwner={callerCtx.isTeamOwner || callerCtx.isMasterAdmin}
+      callerPermissions={
+        callerCtx.isMasterAdmin || callerCtx.isTeamOwner
+          ? ALL_TEAM_PERMISSIONS
+          : callerCtx.permissions
+      }
       initialMembers={members}
       initialDepartments={departments}
     />

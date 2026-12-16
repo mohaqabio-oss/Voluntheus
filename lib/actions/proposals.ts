@@ -4,7 +4,7 @@ import { z } from "zod";
 import {
   isAuthGuardError,
   requireSession,
-  requireTeamAdmin,
+  requireTeamPermission,
 } from "@/lib/auth-guards";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
@@ -101,7 +101,7 @@ export async function createProposal(input: CreateProposalInput) {
 
 export async function getProposalsForTeam(teamId: string) {
   try {
-    const adminCtx = await requireTeamAdmin(teamId);
+    const adminCtx = await requireTeamPermission("canManageCollaborations", teamId);
 
     const proposals = await prisma.memberProposal.findMany({
       where: { receiverTeamId: adminCtx.teamId },
@@ -147,8 +147,8 @@ export async function updateProposalStatus(proposalId: string, status: "REVIEWED
       return { success: false, error: "المقترح غير موجود." };
     }
 
-    // Verify caller is TEAM_ADMIN of the receiving team (fixes IDOR)
-    await requireTeamAdmin(existing.receiverTeamId);
+    // Verify caller has collaboration permission on the receiving team (fixes IDOR)
+    await requireTeamPermission("canManageCollaborations", existing.receiverTeamId);
 
     const updated = await prisma.memberProposal.update({
       where: { id: existing.id },

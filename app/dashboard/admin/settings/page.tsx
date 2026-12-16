@@ -33,6 +33,7 @@ import {
   deleteTeamCategory,
   TeamCategoryWithCount,
 } from "@/lib/actions/categories";
+import { OversightAdminPanel } from "@/components/admin/oversight-admin-panel";
 
 export default function MasterAdminSettingsPage() {
   const [loading, setLoading] = useState(true);
@@ -64,7 +65,7 @@ export default function MasterAdminSettingsPage() {
   const [catActionLoading, setCatActionLoading] = useState(false);
 
   const [activeTab, setActiveTab] = useState<
-    "GENERAL" | "LANDING" | "CATEGORIES" | "TERMS" | "PRIVACY" | "ABOUT"
+    "GENERAL" | "LANDING" | "CATEGORIES" | "OVERSIGHT" | "TERMS" | "PRIVACY" | "ABOUT"
   >("GENERAL");
 
   const loadData = async () => {
@@ -297,6 +298,18 @@ export default function MasterAdminSettingsPage() {
           <span>Categories Management</span>
         </button>
         <button
+          type="button"
+          onClick={() => setActiveTab("OVERSIGHT")}
+          className={`pb-3 px-3 border-b-2 transition-all whitespace-nowrap flex items-center gap-1.5 ${
+            activeTab === "OVERSIGHT"
+              ? "border-[#0D9488] text-[#0D9488]"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          <span>الجهات الراعية والرقابة</span>
+        </button>
+        <button
           onClick={() => setActiveTab("TERMS")}
           className={`pb-3 px-3 border-b-2 transition-all whitespace-nowrap ${
             activeTab === "TERMS"
@@ -334,7 +347,9 @@ export default function MasterAdminSettingsPage() {
         </div>
       )}
 
-      {!loading && (
+      {!loading && activeTab === "OVERSIGHT" && <OversightAdminPanel />}
+
+      {!loading && activeTab !== "OVERSIGHT" && (
         <form onSubmit={handleSave} className="space-y-6">
           {/* TAB 1: GENERAL */}
           {activeTab === "GENERAL" && (

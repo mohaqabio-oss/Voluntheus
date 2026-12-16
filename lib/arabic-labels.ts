@@ -56,7 +56,8 @@ export const DISPUTE_STATUS_LABELS: Record<DisputeStatus, string> = {
 };
 
 export const TEAM_ROLE_LABELS: Record<TeamRole, string> = {
-  TEAM_ADMIN: "قائد فريق",
+  TEAM_OWNER: "مالك الفريق",
+  TEAM_ADMIN: "مشرف فريق",
   VOLUNTEER: "عضو متطوع",
 };
 
@@ -124,5 +125,15 @@ export function formatArabicDate(dateInput?: string | Date | null): string {
     year: "numeric",
     month: "short",
     day: "numeric",
+  });
+}
+
+export function formatArabicMonthYear(month: number, year: number): string {
+  const safeMonth = Math.min(Math.max(month, 1), 12);
+  const d = new Date(Date.UTC(year, safeMonth - 1, 15));
+  return d.toLocaleDateString("ar-EG", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
   });
 }

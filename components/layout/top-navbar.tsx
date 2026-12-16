@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useSession, signOut } from "next-auth/react";
+import { isAdminTeamRole } from "@/lib/team-permissions";
 import {
   Building2,
   ExternalLink,
@@ -61,7 +62,7 @@ export function TopNavbar({
   const roleLabel =
     session?.user?.globalRole === "MASTER_ADMIN"
       ? "Master Admin"
-      : session?.user?.activeTeamRole === "TEAM_ADMIN"
+      : isAdminTeamRole(session?.user?.activeTeamRole)
       ? "Team Admin"
       : "Verified Member";
 

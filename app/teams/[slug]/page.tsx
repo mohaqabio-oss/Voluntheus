@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { getCachedPublicTeamBySlug } from "@/lib/server/public-cache";
 import { getTerminology } from "@/lib/terminology";
+import { formatArabicMonthYear } from "@/lib/arabic-labels";
+import { isAdminTeamRole } from "@/lib/team-permissions";
 import { PublicHeader } from "@/components/layout/public-header";
 import { PublicFooter } from "@/components/layout/public-footer";
 import { TeamHubActions } from "@/components/collaboration/team-hub-actions";
@@ -97,7 +99,7 @@ export default async function PublicTeamHubPage({ params }: TeamPageProps) {
   const terms = getTerminology(team.teamType);
 
   const leadershipMembers = (team.members || []).filter((m) => {
-    const isTeamAdmin = m.role === "TEAM_ADMIN";
+    const isTeamAdmin = isAdminTeamRole(m.role);
     const isMasterAdmin = m.user?.globalRole === "MASTER_ADMIN";
     const isLeadOrAdvisor =
       m.academicRole === "LEAD" || m.academicRole === "ADVISOR";
@@ -111,6 +113,12 @@ export default async function PublicTeamHubPage({ params }: TeamPageProps) {
       isTeamAdmin || isMasterAdmin || isLeadOrAdvisor || hasLeadershipTitle
     );
   });
+
+  const nonLeadershipTitledMembers = (team.members || []).filter(
+    (m) =>
+      m.customTitle &&
+      !leadershipMembers.some((lm) => lm.id === m.id)
+  );
 
   const accentColor = team.brandColor || "#0D9488";
 
@@ -165,6 +173,19 @@ export default async function PublicTeamHubPage({ params }: TeamPageProps) {
                         <span className="inline-flex items-center gap-1 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold px-2.5 py-0.5 rounded-full">
                           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
                           <span>فريق معتمد</span>
+                        </span>
+                      )}
+
+                      {team.isOfficiallyVerified && team.oversightEntity && (
+                        <span className="inline-flex items-center gap-1.5 bg-[#F0FDFA] border border-[#0D9488]/40 text-[#0F766E] text-xs font-bold px-3 py-0.5 rounded-full">
+                          <ShieldCheck className="h-3.5 w-3.5 text-[#0D9488]" />
+                          <span>معتمد لدى {team.oversightEntity.name}</span>
+                        </span>
+                      )}
+
+                      {team.governorate && (
+                        <span className="inline-flex items-center rounded-full bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-0.5 text-[11px] font-semibold text-[#475569]">
+                          المحافظة: {team.governorate}
                         </span>
                       )}
                     </div>
@@ -301,12 +322,14 @@ export default async function PublicTeamHubPage({ params }: TeamPageProps) {
                 {leadershipMembers.map((m) => {
                   const roleTitle =
                     m.customTitle ||
-                    (m.academicRole === "ADVISOR"
+                    (m.role === "TEAM_OWNER"
+                      ? "مالك ومؤسس الفريق"
+                      : m.academicRole === "ADVISOR"
                       ? "المشرف الأكاديمي والعلمي"
                       : m.academicRole === "LEAD"
                       ? "قائد المسار البحثي"
                       : m.role === "TEAM_ADMIN"
-                      ? "مؤسس وقائد الفريق"
+                      ? "مشرف وإداري الفريق"
                       : "عضو قيادي");
 
                   return (
@@ -350,6 +373,112 @@ export default async function PublicTeamHubPage({ params }: TeamPageProps) {
                         </span>
                       </div>
                     </div>
+                  );
+                })}
+              </div>
+
+              {nonLeadershipTitledMembers.length > 0 && (
+                <div className="pt-4 border-t border-[#E2E8F0] space-y-2.5">
+                  <h3 className="text-xs font-bold text-[#475569]">
+                    أعضاء ومسميات متخصصة
+                  </h3>
+                  <div className="flex flex-wrap gap-2">
+                    {nonLeadershipTitledMembers.map((m) => (
+                      <div
+                        key={m.id}
+                        className="inline-flex items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs"
+                      >
+                        <span className="font-bold text-[#0F172A]">
+                          {m.user?.name || "عضو"}
+                        </span>
+                        <span className="rounded-full bg-[#F0FDFA] border border-[#CCFBF1] px-2 py-0.5 text-[11px] font-semibold text-[#0D9488]">
+                          {m.customTitle}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Verified Per-Team Monthly Winners */}
+          {team.monthlyAwards && team.monthlyAwards.length > 0 && (
+            <section className="bg-white rounded-3xl border border-[#E2E8F0] p-6 sm:p-8 shadow-xs space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#E2E8F0] pb-4">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold mb-1.5">
+                    <Award className="h-3.5 w-3.5 text-amber-600" />
+                    <span>تتويج معتمد عبر فولنثيوس</span>
+                  </div>
+                  <h2 className="text-lg sm:text-xl font-bold text-[#0F172A]">
+                    سجل أبطال الشهر ({terms.memberOfMonthTitle})
+                  </h2>
+                </div>
+                <span className="text-xs font-semibold text-[#475569] bg-[#F8FAFC] border border-[#E2E8F0] px-3 py-1 rounded-full self-start sm:self-auto tabular-nums">
+                  {team.monthlyAwards.length} تكريم شهري
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {team.monthlyAwards.map((award) => {
+                  const memberCustomTitle =
+                    team.members.find((m) => m.user?.id === award.user.id)
+                      ?.customTitle || null;
+                  return (
+                    <article
+                      key={award.id}
+                      className="rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                          <Award className="h-3.5 w-3.5 text-amber-600" />
+                          <span>
+                            {formatArabicMonthYear(award.month, award.year)}
+                          </span>
+                        </span>
+                        <span className="text-[11px] font-bold text-[#0D9488] tabular-nums">
+                          {award.pointsEarned} نقطة
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        {award.user.avatarUrl ? (
+                          <img
+                            src={award.user.avatarUrl}
+                            alt={award.user.name || terms.memberOfMonthTitle}
+                            className="h-11 w-11 rounded-xl object-cover border border-[#E2E8F0] bg-white shrink-0"
+                          />
+                        ) : (
+                          <div className="h-11 w-11 rounded-xl bg-amber-500 text-white font-bold text-sm flex items-center justify-center shrink-0">
+                            {(award.user.name || "م").trim().charAt(0)}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-bold text-[#0F172A] truncate">
+                            {award.user.name || "عضو متميز"}
+                          </h3>
+                          {memberCustomTitle && (
+                            <span className="inline-block rounded-full bg-white border border-[#E2E8F0] px-2 py-0.5 text-[10px] font-semibold text-[#0D9488] mt-0.5">
+                              {memberCustomTitle}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="pt-2 border-t border-[#E2E8F0] flex items-center justify-between text-xs text-[#475569] tabular-nums">
+                        <span>{award.hoursEarned.toFixed(1)} ساعة معتمدة</span>
+                        {award.user.portfolioSlug && (
+                          <Link
+                            href={`/p/${award.user.portfolioSlug}`}
+                            className="font-bold text-[#0D9488] hover:underline inline-flex items-center gap-1"
+                          >
+                            <span>عرض الجواز</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </Link>
+                        )}
+                      </div>
+                    </article>
                   );
                 })}
               </div>

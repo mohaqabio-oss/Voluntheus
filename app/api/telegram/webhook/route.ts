@@ -297,7 +297,7 @@ export async function POST(req: NextRequest) {
                 team: {
                   include: {
                     members: {
-                      where: { role: "TEAM_ADMIN" },
+                      where: { role: { in: ["TEAM_OWNER", "TEAM_ADMIN"] } },
                     },
                   },
                 },

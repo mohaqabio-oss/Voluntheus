@@ -36,6 +36,7 @@ import {
 } from "@/lib/actions/users";
 import { uploadMediaFile, type MediaUploadFolder } from "@/lib/upload-client";
 import { ProfileShowcaseEditor } from "@/components/profile/profile-showcase-editor";
+import { isAdminTeamRole } from "@/lib/team-permissions";
 
 const PRESET_COLORS = [
   { name: "تيل تنفيذي", hex: "#0D9488" },
@@ -52,7 +53,7 @@ export default function SettingsPage() {
 
   const isTeamAdmin =
     session?.user?.globalRole === "MASTER_ADMIN" ||
-    session?.user?.activeTeamRole === "TEAM_ADMIN";
+    isAdminTeamRole(session?.user?.activeTeamRole);
 
   // Personal Profile State
   const [userData, setUserData] = useState<any>(null);
@@ -88,9 +89,12 @@ export default function SettingsPage() {
   const [teamSlug, setTeamSlug] = useState("");
   const [teamDescription, setTeamDescription] = useState("");
   const [teamWebsite, setTeamWebsite] = useState("");
+  const [teamDriveFolderUrl, setTeamDriveFolderUrl] = useState("");
   const [teamLogoUrl, setTeamLogoUrl] = useState<string>("");
   const [teamSignatureUrl, setTeamSignatureUrl] = useState<string>("");
   const [brandColor, setBrandColor] = useState<string>("#0D9488");
+  const [pointsPerHour, setPointsPerHour] = useState<number>(100);
+  const [onTimeBonusPercent, setOnTimeBonusPercent] = useState<number>(25);
 
   // Upload progress state
   const [uploadingField, setUploadingField] = useState<
@@ -131,9 +135,12 @@ export default function SettingsPage() {
           setTeamSlug(res.data.slug || "");
           setTeamDescription(res.data.description || "");
           setTeamWebsite(res.data.website || "");
+          setTeamDriveFolderUrl(res.data.driveFolderUrl || "");
           setTeamLogoUrl(res.data.logoUrl || "");
           setTeamSignatureUrl(res.data.signatureUrl || "");
           setBrandColor(res.data.brandColor || "#0D9488");
+          setPointsPerHour(res.data.pointsPerHour ?? 100);
+          setOnTimeBonusPercent(res.data.onTimeBonusPercent ?? 25);
         }
       }
     } catch (err) {
@@ -301,9 +308,12 @@ export default function SettingsPage() {
         slug: teamSlug.trim(),
         description: teamDescription.trim(),
         website: teamWebsite.trim(),
+        driveFolderUrl: teamDriveFolderUrl.trim() || null,
         logoUrl: teamLogoUrl || null,
         signatureUrl: teamSignatureUrl || null,
         brandColor,
+        pointsPerHour: Number(pointsPerHour) || 100,
+        onTimeBonusPercent: Math.max(0, Number(onTimeBonusPercent) || 0),
       });
 
       if (!res.success) {
@@ -515,6 +525,92 @@ export default function SettingsPage() {
                   className="w-full rounded-xl border border-[#E2E8F0] bg-white p-3 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
                 />
               </div>
+            </div>
+          </div>
+
+          {/* Configurable XP & Points Rules */}
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] p-5 sm:p-7 shadow-xs space-y-5">
+            <div className="border-b border-[#E2E8F0] pb-3 flex items-center gap-2">
+              <Award className="h-5 w-5 text-[#0D9488]" />
+              <div>
+                <h2 className="font-bold text-base text-[#0F172A]">
+                  نظام النقاط والتحفيز (XP)
+                </h2>
+                <p className="text-xs text-[#475569] mt-0.5">
+                  تحديد وزن النقاط لكل ساعة معتمدة ونسبة المكافأة للالتزام
+                  بالموعد النهائي للمهام.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="team-points-per-hour"
+                  className="block text-xs font-bold text-[#0F172A] mb-1.5"
+                >
+                  النقاط لكل ساعة معتمدة
+                </label>
+                <input
+                  id="team-points-per-hour"
+                  type="number"
+                  min={10}
+                  max={10000}
+                  step={5}
+                  dir="ltr"
+                  value={pointsPerHour}
+                  onChange={(e) =>
+                    setPointsPerHour(Math.max(10, Number(e.target.value) || 10))
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                />
+                <span className="text-[11px] text-[#64748B] mt-1 block">
+                  الافتراضي: 100 نقطة لكل ساعة معتمدة.
+                </span>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="team-ontime-bonus"
+                  className="block text-xs font-bold text-[#0F172A] mb-1.5"
+                >
+                  نسبة مكافأة التسليم قبل الموعد (%)
+                </label>
+                <input
+                  id="team-ontime-bonus"
+                  type="number"
+                  min={0}
+                  max={200}
+                  step={5}
+                  dir="ltr"
+                  value={onTimeBonusPercent}
+                  onChange={(e) =>
+                    setOnTimeBonusPercent(
+                      Math.min(200, Math.max(0, Number(e.target.value) || 0))
+                    )
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                />
+                <span className="text-[11px] text-[#64748B] mt-1 block">
+                  الافتراضي: 25% زيادة إضافية عند التسليم في الموعد.
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-xs text-[#475569] leading-relaxed">
+              <span className="font-bold text-[#0F172A]">معاينة الاحتساب: </span>
+              <span>
+                مهمة من ساعتين تُسلَّم في موعدها تمنح{" "}
+                <strong className="text-[#0D9488] tabular-nums">
+                  {Math.round(2 * pointsPerHour * (1 + onTimeBonusPercent / 100))}{" "}
+                  نقطة
+                </strong>
+                ، ويُضاف{" "}
+                <strong className="text-[#0F172A] tabular-nums">
+                  +20 نقطة
+                </strong>{" "}
+                تلقائياً للمهام المفتوحة.
+              </span>
             </div>
           </div>
 
@@ -792,12 +888,36 @@ export default function SettingsPage() {
                   </div>
                   <input
                     type="url"
+                    dir="ltr"
                     value={teamWebsite}
                     onChange={(e) => setTeamWebsite(e.target.value)}
                     placeholder="https://example.org"
                     className="w-full min-h-[42px] ps-9 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
                   />
                 </div>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold text-[#0F172A] mb-1.5">
+                  رابط مجلد الفريق السحابي (Google Drive / MEGA)
+                </label>
+                <div className="relative">
+                  <div className="absolute inset-y-0 start-0 ps-3 flex items-center pointer-events-none text-[#64748B]">
+                    <Link2 className="h-4 w-4" />
+                  </div>
+                  <input
+                    type="url"
+                    dir="ltr"
+                    value={teamDriveFolderUrl}
+                    onChange={(e) => setTeamDriveFolderUrl(e.target.value)}
+                    placeholder="https://drive.google.com/drive/folders/..."
+                    className="w-full min-h-[42px] ps-9 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  />
+                </div>
+                <p className="text-[11px] text-[#64748B] mt-1">
+                  يظهر هذا المجلد كزر سريع للمتطوعين لرفع الملفات الثقيلة عند
+                  تسليم مهامهم.
+                </p>
               </div>
 
               <div className="sm:col-span-2">
@@ -1054,6 +1174,92 @@ export default function SettingsPage() {
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+
+          {/* Configurable XP & Points Rules */}
+          <div className="bg-white rounded-2xl border border-[#E2E8F0] p-5 sm:p-7 shadow-xs space-y-5">
+            <div className="border-b border-[#E2E8F0] pb-3 flex items-center gap-2">
+              <Award className="h-5 w-5 text-[#0D9488]" />
+              <div>
+                <h2 className="font-bold text-base text-[#0F172A]">
+                  نظام النقاط والتحفيز (XP)
+                </h2>
+                <p className="text-xs text-[#475569] mt-0.5">
+                  تحديد وزن النقاط لكل ساعة معتمدة ونسبة المكافأة للالتزام
+                  بالموعد النهائي للمهام.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="team-points-per-hour"
+                  className="block text-xs font-bold text-[#0F172A] mb-1.5"
+                >
+                  النقاط لكل ساعة معتمدة
+                </label>
+                <input
+                  id="team-points-per-hour"
+                  type="number"
+                  min={10}
+                  max={10000}
+                  step={5}
+                  dir="ltr"
+                  value={pointsPerHour}
+                  onChange={(e) =>
+                    setPointsPerHour(Math.max(10, Number(e.target.value) || 10))
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                />
+                <span className="text-[11px] text-[#64748B] mt-1 block">
+                  الافتراضي: 100 نقطة لكل ساعة معتمدة.
+                </span>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="team-ontime-bonus"
+                  className="block text-xs font-bold text-[#0F172A] mb-1.5"
+                >
+                  نسبة مكافأة التسليم قبل الموعد (%)
+                </label>
+                <input
+                  id="team-ontime-bonus"
+                  type="number"
+                  min={0}
+                  max={200}
+                  step={5}
+                  dir="ltr"
+                  value={onTimeBonusPercent}
+                  onChange={(e) =>
+                    setOnTimeBonusPercent(
+                      Math.min(200, Math.max(0, Number(e.target.value) || 0))
+                    )
+                  }
+                  className="w-full min-h-[42px] rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                />
+                <span className="text-[11px] text-[#64748B] mt-1 block">
+                  الافتراضي: 25% زيادة إضافية عند التسليم في الموعد.
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 text-xs text-[#475569] leading-relaxed">
+              <span className="font-bold text-[#0F172A]">معاينة الاحتساب: </span>
+              <span>
+                مهمة من ساعتين تُسلَّم في موعدها تمنح{" "}
+                <strong className="text-[#0D9488] tabular-nums">
+                  {Math.round(2 * pointsPerHour * (1 + onTimeBonusPercent / 100))}{" "}
+                  نقطة
+                </strong>
+                ، ويُضاف{" "}
+                <strong className="text-[#0F172A] tabular-nums">
+                  +20 نقطة
+                </strong>{" "}
+                تلقائياً للمهام المفتوحة.
+              </span>
             </div>
           </div>
 

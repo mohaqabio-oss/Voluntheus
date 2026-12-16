@@ -6,7 +6,7 @@ import { z } from "zod";
 import {
   isAuthGuardError,
   requireSession,
-  requireTeamAdmin,
+  requireTeamPermission,
 } from "@/lib/auth-guards";
 import { checkRateLimit, getClientIdentifier } from "@/lib/rate-limit";
 import { prisma } from "@/lib/prisma";
@@ -61,7 +61,7 @@ function formatActionError(error: unknown, fallback: string): string {
 
 export async function getTeamApplicationSettings(teamId: string) {
   try {
-    const adminCtx = await requireTeamAdmin(teamId);
+    const adminCtx = await requireTeamPermission("canManageMembers", teamId);
 
     const team = await prisma.team.findUnique({
       where: { id: adminCtx.teamId },
@@ -102,7 +102,10 @@ export async function toggleTeamApplications(teamId: string, isOpen: boolean) {
       return { success: false, error: "بيانات التحديث غير صالحة." };
     }
 
-    const adminCtx = await requireTeamAdmin(parsed.data.teamId);
+    const adminCtx = await requireTeamPermission(
+      "canManageMembers",
+      parsed.data.teamId
+    );
 
     const updated = await prisma.team.update({
       where: { id: adminCtx.teamId },
@@ -137,7 +140,10 @@ export async function addTeamCustomQuestion(
       };
     }
 
-    const adminCtx = await requireTeamAdmin(parsed.data.teamId);
+    const adminCtx = await requireTeamPermission(
+      "canManageMembers",
+      parsed.data.teamId
+    );
 
     const newQuestion = await prisma.teamCustomQuestion.create({
       data: {
@@ -161,7 +167,10 @@ export async function deleteTeamCustomQuestion(teamId: string, questionId: strin
       return { success: false, error: "معرف السؤال غير صالح." };
     }
 
-    const adminCtx = await requireTeamAdmin(parsed.data.teamId);
+    const adminCtx = await requireTeamPermission(
+      "canManageMembers",
+      parsed.data.teamId
+    );
 
     await prisma.teamCustomQuestion.deleteMany({
       where: {
@@ -179,7 +188,7 @@ export async function deleteTeamCustomQuestion(teamId: string, questionId: strin
 
 export async function getTeamApplications(teamId: string, status?: string) {
   try {
-    const adminCtx = await requireTeamAdmin(teamId);
+    const adminCtx = await requireTeamPermission("canManageMembers", teamId);
 
     const whereClause: any = { teamId: adminCtx.teamId };
     if (status && status !== "ALL") {
@@ -242,7 +251,7 @@ export async function reviewTeamApplication(
       return { success: false, error: "طلب الانضمام غير موجود." };
     }
 
-    const adminCtx = await requireTeamAdmin(app.teamId);
+    const adminCtx = await requireTeamPermission("canManageMembers", app.teamId);
 
     if (parsed.data.departmentId) {
       const dept = await prisma.teamDepartment.findFirst({
@@ -455,7 +464,7 @@ export async function submitTeamApplication(input: {
     const admins = await prisma.teamMember.findMany({
       where: {
         teamId: team.id,
-        role: TeamRole.TEAM_ADMIN,
+        role: { in: [TeamRole.TEAM_OWNER, TeamRole.TEAM_ADMIN] },
         user: { telegramChatId: { not: null } },
       },
       include: { user: { select: { telegramChatId: true } } },

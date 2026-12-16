@@ -7,11 +7,17 @@ import type { InitialShellContext, RoleView } from "@/components/layout/nav-conf
 export async function loadShellContext(): Promise<{
   authenticated: boolean;
   hasTeamAccess: boolean;
+  isOfficialSupervisor: boolean;
   context: InitialShellContext | null;
 }> {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
-    return { authenticated: false, hasTeamAccess: false, context: null };
+    return {
+      authenticated: false,
+      hasTeamAccess: false,
+      isOfficialSupervisor: false,
+      context: null,
+    };
   }
 
   const [dbUser, memberships] = await Promise.all([
@@ -50,13 +56,33 @@ export async function loadShellContext(): Promise<{
   ]);
 
   if (!dbUser) {
-    return { authenticated: false, hasTeamAccess: false, context: null };
+    return {
+      authenticated: false,
+      hasTeamAccess: false,
+      isOfficialSupervisor: false,
+      context: null,
+    };
   }
 
   const isMasterAdmin = dbUser.globalRole === GlobalRole.MASTER_ADMIN;
+  const isOfficialSupervisor = dbUser.globalRole === GlobalRole.OFFICIAL_SUPERVISOR;
+
+  if (isOfficialSupervisor) {
+    return {
+      authenticated: true,
+      hasTeamAccess: false,
+      isOfficialSupervisor: true,
+      context: null,
+    };
+  }
 
   if (!isMasterAdmin && memberships.length === 0) {
-    return { authenticated: true, hasTeamAccess: false, context: null };
+    return {
+      authenticated: true,
+      hasTeamAccess: false,
+      isOfficialSupervisor: false,
+      context: null,
+    };
   }
 
   const teams = isMasterAdmin
@@ -81,13 +107,17 @@ export async function loadShellContext(): Promise<{
   let role: RoleView = "VOLUNTEER";
   if (isMasterAdmin) {
     role = "MASTER_ADMIN";
-  } else if (activeMembership?.role === TeamRole.TEAM_ADMIN) {
+  } else if (
+    activeMembership?.role === TeamRole.TEAM_OWNER ||
+    activeMembership?.role === TeamRole.TEAM_ADMIN
+  ) {
     role = "TEAM_ADMIN";
   }
 
   return {
     authenticated: true,
     hasTeamAccess: true,
+    isOfficialSupervisor: false,
     context: {
       role,
       user: {

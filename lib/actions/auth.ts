@@ -251,8 +251,8 @@ export async function registerTeam(input: {
         data: {
           teamId: team.id,
           userId: user.id,
-          role: TeamRole.TEAM_ADMIN,
-          customTitle: "مؤسس وقائد الفريق",
+          role: TeamRole.TEAM_OWNER,
+          customTitle: "مؤسس ومالك الفريق",
           departmentId: defaultDepartment.id,
         },
       });

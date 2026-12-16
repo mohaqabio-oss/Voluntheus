@@ -4,8 +4,9 @@ import { z } from "zod";
 import {
   isAuthGuardError,
   requireSession,
-  requireTeamAdmin,
+  requireTeamPermission,
 } from "@/lib/auth-guards";
+import { parseTeamPermissions } from "@/lib/team-permissions";
 import { prisma } from "@/lib/prisma";
 import { sendFormalTelegramMessageToTeamAdmins } from "@/lib/telegram";
 
@@ -89,16 +90,24 @@ async function verifyCollaborationPartyAdmin(
   const [senderMembership, receiverMembership] = await Promise.all([
     prisma.teamMember.findUnique({
       where: { teamId_userId: { teamId: senderTeamId, userId: auth.userId } },
-      select: { role: true },
+      select: { role: true, permissions: true },
     }),
     prisma.teamMember.findUnique({
       where: { teamId_userId: { teamId: receiverTeamId, userId: auth.userId } },
-      select: { role: true },
+      select: { role: true, permissions: true },
     }),
   ]);
 
-  const isSenderAdmin = senderMembership?.role === "TEAM_ADMIN";
-  const isReceiverAdmin = receiverMembership?.role === "TEAM_ADMIN";
+  const isSenderAdmin =
+    senderMembership?.role === "TEAM_OWNER" ||
+    (senderMembership?.role === "TEAM_ADMIN" &&
+      parseTeamPermissions(senderMembership.permissions)
+        .canManageCollaborations === true);
+  const isReceiverAdmin =
+    receiverMembership?.role === "TEAM_OWNER" ||
+    (receiverMembership?.role === "TEAM_ADMIN" &&
+      parseTeamPermissions(receiverMembership.permissions)
+        .canManageCollaborations === true);
 
   return {
     userId: auth.userId,
@@ -118,7 +127,10 @@ export async function createCollaboration(input: CreateCollaborationInput) {
       };
     }
 
-    const adminCtx = await requireTeamAdmin(parsed.data.senderTeamId);
+    const adminCtx = await requireTeamPermission(
+      "canManageCollaborations",
+      parsed.data.senderTeamId
+    );
 
     const receiverTeam = await prisma.team.findUnique({
       where: { id: parsed.data.receiverTeamId },
@@ -154,7 +166,7 @@ export async function createCollaboration(input: CreateCollaborationInput) {
 
 export async function getCollaborations(teamId: string) {
   try {
-    const adminCtx = await requireTeamAdmin(teamId);
+    const adminCtx = await requireTeamPermission("canManageCollaborations", teamId);
     const verifiedTeamId = adminCtx.teamId;
 
     const [incoming, sent, archive] = await Promise.all([

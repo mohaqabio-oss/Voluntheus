@@ -3,6 +3,14 @@ import type { Session } from "next-auth";
 import { GlobalRole, TeamRole } from "@prisma/client";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import {
+  ALL_TEAM_PERMISSIONS,
+  getEffectiveTeamPermissions,
+  getPermissionLabelAr,
+  isAdminTeamRole,
+  type TeamPermissionKey,
+  type TeamPermissions,
+} from "@/lib/team-permissions";
 
 export type AuthGuardErrorCode = "UNAUTHORIZED" | "FORBIDDEN" | "NO_ACTIVE_TEAM";
 
@@ -48,10 +56,13 @@ export interface TeamMembershipContext extends SessionContext {
     customTitle: string | null;
     academicRole: string;
     departmentId: string | null;
+    permissions: TeamPermissions;
   } | null;
   role: TeamRole;
   isMasterAdmin: boolean;
+  isTeamOwner: boolean;
   isTeamAdmin: boolean;
+  permissions: TeamPermissions;
 }
 
 /**
@@ -135,6 +146,14 @@ export async function requireTeamMember(teamId?: string): Promise<TeamMembership
   });
 
   if (membership) {
+    const permissions = getEffectiveTeamPermissions(
+      membership.role,
+      isMasterAdmin,
+      membership.permissions
+    );
+    const isTeamOwner =
+      isMasterAdmin || membership.role === TeamRole.TEAM_OWNER;
+
     return {
       ...auth,
       globalRole: dbUser.globalRole,
@@ -148,10 +167,13 @@ export async function requireTeamMember(teamId?: string): Promise<TeamMembership
         customTitle: membership.customTitle,
         academicRole: membership.academicRole,
         departmentId: membership.departmentId,
+        permissions,
       },
       role: membership.role,
       isMasterAdmin,
-      isTeamAdmin: isMasterAdmin || membership.role === TeamRole.TEAM_ADMIN,
+      isTeamOwner,
+      isTeamAdmin: isMasterAdmin || isAdminTeamRole(membership.role),
+      permissions,
     };
   }
 
@@ -177,9 +199,11 @@ export async function requireTeamMember(teamId?: string): Promise<TeamMembership
       teamId: team.id,
       team,
       membership: null,
-      role: TeamRole.TEAM_ADMIN,
+      role: TeamRole.TEAM_OWNER,
       isMasterAdmin: true,
+      isTeamOwner: true,
       isTeamAdmin: true,
+      permissions: { ...ALL_TEAM_PERMISSIONS },
     };
   }
 
@@ -187,10 +211,18 @@ export async function requireTeamMember(teamId?: string): Promise<TeamMembership
 }
 
 /**
- * Ensures the authenticated user is a TEAM_ADMIN of the target team (or MASTER_ADMIN).
+ * Ensures the authenticated user is a TEAM_OWNER or TEAM_ADMIN of the target team (or MASTER_ADMIN).
  */
 export async function requireTeamAdmin(teamId?: string): Promise<TeamMembershipContext> {
   const ctx = await requireTeamMember(teamId);
+
+  if (ctx.globalRole === GlobalRole.OFFICIAL_SUPERVISOR) {
+    throw new AuthGuardError(
+      "حسابات المشرفين الرسميين مخصصة للرقابة والقراءة فقط ولا يمكنها تعديل بيانات الفرق.",
+      "FORBIDDEN",
+      403
+    );
+  }
 
   if (!ctx.isTeamAdmin) {
     throw new AuthGuardError(
@@ -201,6 +233,39 @@ export async function requireTeamAdmin(teamId?: string): Promise<TeamMembershipC
   }
 
   return ctx;
+}
+
+/**
+ * Ensures the authenticated user has a specific granular team permission.
+ * Always passes for MASTER_ADMIN and TEAM_OWNER; checks TeamMember.permissions[permission] === true for TEAM_ADMIN.
+ */
+export async function requireTeamPermission(
+  permission: TeamPermissionKey,
+  teamId?: string
+): Promise<TeamMembershipContext> {
+  const ctx = await requireTeamMember(teamId);
+
+  if (ctx.globalRole === GlobalRole.OFFICIAL_SUPERVISOR) {
+    throw new AuthGuardError(
+      "حسابات المشرفين الرسميين مخصصة للرقابة والقراءة فقط ولا يمكنها تعديل بيانات الفرق.",
+      "FORBIDDEN",
+      403
+    );
+  }
+
+  if (ctx.isMasterAdmin || ctx.role === TeamRole.TEAM_OWNER) {
+    return ctx;
+  }
+
+  if (ctx.role === TeamRole.TEAM_ADMIN && ctx.permissions[permission] === true) {
+    return ctx;
+  }
+
+  throw new AuthGuardError(
+    `لا تملك صلاحية «${getPermissionLabelAr(permission)}» لتنفيذ هذا الإجراء.`,
+    "FORBIDDEN",
+    403
+  );
 }
 
 /**
@@ -226,4 +291,122 @@ export async function requireMasterAdmin(): Promise<SessionContext> {
     ...auth,
     globalRole: dbUser.globalRole,
   };
+}
+
+export interface OversightEntitySummary {
+  id: string;
+  name: string;
+  slug: string;
+  logoUrl: string | null;
+  description: string | null;
+}
+
+export interface OversightSupervisorContext extends SessionContext {
+  isMasterAdmin: boolean;
+  entity: OversightEntitySummary | null;
+  entities: OversightEntitySummary[];
+  supervisorTitle: string | null;
+}
+
+/**
+ * Ensures the authenticated user is a verified OFFICIAL_SUPERVISOR linked to an
+ * OversightEntity (or a MASTER_ADMIN). Strictly read-only portal context.
+ */
+export async function requireOversightSupervisor(
+  requestedEntityId?: string
+): Promise<OversightSupervisorContext> {
+  const auth = await requireSession();
+
+  const dbUser = await prisma.user.findUnique({
+    where: { id: auth.userId },
+    select: { id: true, globalRole: true },
+  });
+
+  if (!dbUser) {
+    throw new AuthGuardError("حساب المستخدم غير موجود.", "UNAUTHORIZED", 401);
+  }
+
+  if (dbUser.globalRole === GlobalRole.MASTER_ADMIN) {
+    const entities = await prisma.oversightEntity.findMany({
+      select: {
+        id: true,
+        name: true,
+        slug: true,
+        logoUrl: true,
+        description: true,
+      },
+      orderBy: { name: "asc" },
+    });
+
+    const selected = requestedEntityId
+      ? entities.find((e) => e.id === requestedEntityId) || null
+      : entities[0] || null;
+
+    if (requestedEntityId && !selected) {
+      throw new AuthGuardError("الجهة الرقابية المطلوبة غير موجودة.", "FORBIDDEN", 404);
+    }
+
+    return {
+      ...auth,
+      globalRole: dbUser.globalRole,
+      isMasterAdmin: true,
+      entity: selected,
+      entities,
+      supervisorTitle: "مدير النظام العام",
+    };
+  }
+
+  if (dbUser.globalRole === GlobalRole.OFFICIAL_SUPERVISOR) {
+    const memberships = await prisma.oversightSupervisor.findMany({
+      where: { userId: auth.userId },
+      include: {
+        entity: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            logoUrl: true,
+            description: true,
+          },
+        },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+
+    if (memberships.length === 0) {
+      throw new AuthGuardError(
+        "لا توجد جهة راعية مرتبطة بحسابك حالياً.",
+        "FORBIDDEN",
+        403
+      );
+    }
+
+    const entities = memberships.map((m) => m.entity);
+    const matched = requestedEntityId
+      ? memberships.find((m) => m.entityId === requestedEntityId) || null
+      : memberships[0];
+
+    if (!matched) {
+      throw new AuthGuardError(
+        "لا تملك صلاحية الاطلاع على بيانات هذه الجهة.",
+        "FORBIDDEN",
+        403
+      );
+    }
+
+    return {
+      ...auth,
+      globalRole: dbUser.globalRole,
+      isMasterAdmin: false,
+      entity: matched.entity,
+      entities,
+      supervisorTitle: matched.jobTitle || "مشرف رقابي معتمد",
+    };
+  }
+
+  throw new AuthGuardError(
+    "صلاحية المشرف الرسمي أو مدير النظام مطلوبة للوصول إلى بوابة الرقابة.",
+    "FORBIDDEN",
+    403
+  );
 }

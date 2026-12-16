@@ -5,6 +5,7 @@ import { getTeamWorkload } from "@/lib/actions/tasks";
 import { redirect } from "next/navigation";
 import { WorkloadClient } from "./workload-client";
 import { ShieldAlert, Activity } from "lucide-react";
+import { isAdminTeamRole } from "@/lib/team-permissions";
 
 export const metadata: Metadata = {
   title: "مؤشر ضغط العمل | فولنثيوس",
@@ -21,8 +22,8 @@ export default async function WorkloadPage() {
 
   const isTeamAdmin =
     session.user.globalRole === "MASTER_ADMIN" ||
-    session.user.activeTeamRole === "TEAM_ADMIN" ||
-    Boolean(session.user.memberships?.some((m) => m.role === "TEAM_ADMIN"));
+    isAdminTeamRole(session.user.activeTeamRole) ||
+    Boolean(session.user.memberships?.some((m) => isAdminTeamRole(m.role)));
 
   if (!isTeamAdmin) {
     return (

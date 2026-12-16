@@ -43,6 +43,7 @@ import { getWorkspaceContext } from "@/lib/actions/teams";
 import { useDebounce } from "@/hooks/use-debounce";
 import { getTerminology } from "@/lib/terminology";
 import { ApplicationsManager } from "@/components/teams/applications-manager";
+import { isAdminTeamRole } from "@/lib/team-permissions";
 
 export default function TeamMembersPage() {
   const { data: session } = useSession();
@@ -76,7 +77,7 @@ export default function TeamMembersPage() {
 
   const isAuthorized =
     session?.user?.globalRole === "MASTER_ADMIN" ||
-    session?.user?.activeTeamRole === "TEAM_ADMIN";
+    isAdminTeamRole(session?.user?.activeTeamRole);
 
   const terms = getTerminology(team?.teamType);
 

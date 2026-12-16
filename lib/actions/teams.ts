@@ -7,8 +7,8 @@ import { z } from "zod";
 import {
   isAuthGuardError,
   requireSession,
-  requireTeamAdmin,
   requireTeamMember,
+  requireTeamPermission,
 } from "@/lib/auth-guards";
 import { checkRateLimit, getClientIdentifier } from "@/lib/rate-limit";
 import { mediaUrlSchema } from "@/lib/media-validation";
@@ -47,12 +47,42 @@ const updateTeamSettingsSchema = z.object({
       (val) => !val || /^https?:\/\/.+/i.test(val),
       "يرجى إدخال رابط موقع إلكتروني صالح يبدأ بـ http:// أو https://"
     ),
+  driveFolderUrl: z
+    .union([z.string(), z.null(), z.undefined()])
+    .transform((val) => (typeof val === "string" ? val.trim() : ""))
+    .refine(
+      (val) => {
+        if (!val) return true;
+        if (val.length > 512) return false;
+        try {
+          const parsed = new URL(val);
+          return parsed.protocol === "https:" && Boolean(parsed.hostname);
+        } catch {
+          return false;
+        }
+      },
+      { message: "يجب أن يبدأ رابط مجلد الفريق بـ https:// فقط" }
+    )
+    .transform((val) => (val ? val : null))
+    .optional(),
   logoUrl: mediaUrlSchema.nullable().optional(),
   signatureUrl: mediaUrlSchema.nullable().optional(),
   brandColor: z
     .string()
     .trim()
     .regex(/^#[0-9A-Fa-f]{6}$/, "صيغة اللون غير صالحة.")
+    .optional(),
+  pointsPerHour: z.coerce
+    .number()
+    .int("النقاط لكل ساعة يجب أن تكون رقماً صحيحاً.")
+    .min(10, "الحد الأدنى للنقاط لكل ساعة هو 10.")
+    .max(10000, "الحد الأقصى للنقاط لكل ساعة هو 10000.")
+    .optional(),
+  onTimeBonusPercent: z.coerce
+    .number()
+    .int("نسبة مكافأة الالتزام يجب أن تكون رقماً صحيحاً.")
+    .min(0, "النسبة لا يمكن أن تكون سالبة.")
+    .max(200, "الحد الأقصى لمكافأة الالتزام هو 200%.")
     .optional(),
 });
 
@@ -298,7 +328,7 @@ export async function submitVolunteerApplication(input: {
       where: { id: parsed.data.teamId },
       include: {
         members: {
-          where: { role: "TEAM_ADMIN" },
+          where: { role: { in: ["TEAM_OWNER", "TEAM_ADMIN"] } },
           select: { userId: true },
         },
       },
@@ -399,9 +429,12 @@ export async function updateTeamSettings(
     slug?: string;
     description?: string;
     website?: string;
+    driveFolderUrl?: string | null;
     logoUrl?: string | null;
     signatureUrl?: string | null;
     brandColor?: string;
+    pointsPerHour?: number;
+    onTimeBonusPercent?: number;
   }
 ) {
   try {
@@ -417,7 +450,10 @@ export async function updateTeamSettings(
       };
     }
 
-    const adminCtx = await requireTeamAdmin(parsed.data.teamId);
+    const adminCtx = await requireTeamPermission(
+      "canManageSettings",
+      parsed.data.teamId
+    );
 
     let normalizedSlug: string | undefined = undefined;
     if (parsed.data.slug) {
@@ -447,10 +483,20 @@ export async function updateTeamSettings(
         description:
           parsed.data.description !== undefined ? parsed.data.description || null : undefined,
         website: parsed.data.website !== undefined ? parsed.data.website || null : undefined,
+        driveFolderUrl:
+          parsed.data.driveFolderUrl !== undefined
+            ? parsed.data.driveFolderUrl
+            : undefined,
         logoUrl: parsed.data.logoUrl !== undefined ? parsed.data.logoUrl : undefined,
         signatureUrl:
           parsed.data.signatureUrl !== undefined ? parsed.data.signatureUrl : undefined,
         brandColor: parsed.data.brandColor || undefined,
+        ...(parsed.data.pointsPerHour !== undefined
+          ? { pointsPerHour: parsed.data.pointsPerHour }
+          : {}),
+        ...(parsed.data.onTimeBonusPercent !== undefined
+          ? { onTimeBonusPercent: parsed.data.onTimeBonusPercent }
+          : {}),
       },
     });
 

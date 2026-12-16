@@ -36,6 +36,17 @@ export async function getCachedPublicTeamBySlug(rawSlug: string) {
           teamType: true,
           isAdvisorVerified: true,
           isOpenForApplications: true,
+          isOfficiallyVerified: true,
+          governorate: true,
+          officialRegNumber: true,
+          oversightEntity: {
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              logoUrl: true,
+            },
+          },
           publicEmail: true,
           publicPhone: true,
           showPublicContact: true,
@@ -133,6 +144,26 @@ export async function getCachedPublicTeamBySlug(rawSlug: string) {
             },
             orderBy: { joinedAt: "asc" },
           },
+          monthlyAwards: {
+            select: {
+              id: true,
+              month: true,
+              year: true,
+              pointsEarned: true,
+              hoursEarned: true,
+              createdAt: true,
+              user: {
+                select: {
+                  id: true,
+                  name: true,
+                  avatarUrl: true,
+                  portfolioSlug: true,
+                },
+              },
+            },
+            orderBy: [{ year: "desc" }, { month: "desc" }],
+            take: 12,
+          },
         },
       });
 
@@ -219,6 +250,11 @@ export async function getCachedPublicTeamBySlug(rawSlug: string) {
 
       const profileLinks: ProfileLinkDTO[] = teamProfileLinks || [];
 
+      const monthlyAwards = (team.monthlyAwards || []).map((a) => ({
+        ...a,
+        createdAt: a.createdAt.toISOString(),
+      }));
+
       return {
         ...safePublicTeam,
         createdAt: team.createdAt.toISOString(),
@@ -232,6 +268,7 @@ export async function getCachedPublicTeamBySlug(rawSlug: string) {
         publicContact,
         profileEntries,
         profileLinks,
+        monthlyAwards,
         totalImpactHours,
         completedTasksCount,
       };
@@ -407,6 +444,27 @@ export async function getCachedPublicPortfolioBySlug(rawSlug: string) {
             orderBy: { issueDate: "desc" },
             take: 10,
           },
+          monthlyAwards: {
+            select: {
+              id: true,
+              month: true,
+              year: true,
+              pointsEarned: true,
+              hoursEarned: true,
+              createdAt: true,
+              team: {
+                select: {
+                  id: true,
+                  name: true,
+                  slug: true,
+                  teamType: true,
+                  logoUrl: true,
+                },
+              },
+            },
+            orderBy: [{ year: "desc" }, { month: "desc" }],
+            take: 24,
+          },
         },
       });
 
@@ -472,6 +530,10 @@ export async function getCachedPublicPortfolioBySlug(rawSlug: string) {
         certificates: user.certificates.map((cert) => ({
           ...cert,
           issueDate: cert.issueDate.toISOString(),
+        })),
+        monthlyAwards: (user.monthlyAwards || []).map((a) => ({
+          ...a,
+          createdAt: a.createdAt.toISOString(),
         })),
         activeCertificate: activeCertificate
           ? {

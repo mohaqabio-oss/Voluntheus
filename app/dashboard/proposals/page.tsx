@@ -21,6 +21,7 @@ import { useSession } from "next-auth/react";
 import { getWorkspaceContext } from "@/lib/actions/teams";
 import { getProposalsForTeam, updateProposalStatus } from "@/lib/actions/proposals";
 import { useDebounce } from "@/hooks/use-debounce";
+import { isAdminTeamRole } from "@/lib/team-permissions";
 
 export default function ProposalsInboxPage() {
   const { data: session } = useSession();
@@ -102,7 +103,7 @@ export default function ProposalsInboxPage() {
 
   const isAuthorized =
     session?.user?.globalRole === "MASTER_ADMIN" ||
-    session?.user?.activeTeamRole === "TEAM_ADMIN";
+    isAdminTeamRole(session?.user?.activeTeamRole);
 
   if (!loading && !isAuthorized) {
     return (

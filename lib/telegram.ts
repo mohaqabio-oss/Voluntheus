@@ -88,7 +88,7 @@ export async function sendFormalTelegramMessageToTeamAdmins(teamId: string, text
     const admins = await prisma.teamMember.findMany({
       where: {
         teamId,
-        role: "TEAM_ADMIN",
+        role: { in: ["TEAM_OWNER", "TEAM_ADMIN"] },
       },
       select: {
         userId: true,

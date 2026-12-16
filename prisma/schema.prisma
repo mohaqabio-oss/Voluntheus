@@ -14,10 +14,12 @@ generator client {
 
 enum GlobalRole {
   MASTER_ADMIN
+  OFFICIAL_SUPERVISOR
   USER
 }
 
 enum TeamRole {
+  TEAM_OWNER
   TEAM_ADMIN
   VOLUNTEER
 }
@@ -162,6 +164,9 @@ model User {
   memberProposals     MemberProposal[]
   profileEntries      ProfileEntry[]
   profileLinks        ProfileLink[]
+  monthlyAwards       MonthlyAward[]
+  oversightMemberships OversightSupervisor[]
+  auditLogs           AuditLog[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
@@ -180,9 +185,10 @@ model Team {
   description String? @db.Text
   logoUrl      String?  @map("logo_url") @db.VarChar(512)
   signatureUrl String?  @map("signature_url") @db.VarChar(512)
-  brandColor   String   @default("#1E293B") @map("brand_color")
-  website      String?
-  isVerified   Boolean  @default(false) @map("is_verified")
+  brandColor     String   @default("#1E293B") @map("brand_color")
+  website        String?
+  driveFolderUrl String?  @map("drive_folder_url") @db.VarChar(512)
+  isVerified     Boolean  @default(false) @map("is_verified")
   categoryId   String?  @map("category_id")
   category     TeamCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
 
@@ -194,10 +200,21 @@ model Team {
   // Applications
   isOpenForApplications Boolean @default(false) @map("is_open_for_applications")
 
+  // Configurable Points & Gamification
+  pointsPerHour      Int @default(100) @map("points_per_hour")
+  onTimeBonusPercent Int @default(25)  @map("on_time_bonus_percent")
+
   // Optional Public Contact
   publicEmail       String? @map("public_email") @db.VarChar(180)
   publicPhone       String? @map("public_phone") @db.VarChar(40)
   showPublicContact Boolean @default(false) @map("show_public_contact")
+
+  // Official Oversight & Verification (Feature D)
+  oversightEntityId    String?          @map("oversight_entity_id")
+  oversightEntity      OversightEntity? @relation(fields: [oversightEntityId], references: [id], onDelete: SetNull)
+  isOfficiallyVerified Boolean          @default(false) @map("is_officially_verified")
+  governorate          String?          @db.VarChar(80)
+  officialRegNumber    String?          @map("official_reg_number") @db.VarChar(80)
 
   members         TeamMember[]
   departments     TeamDepartment[]
@@ -213,11 +230,14 @@ model Team {
   receivedProposals      MemberProposal[]
   profileEntries         ProfileEntry[]
   profileLinks           ProfileLink[]
+  monthlyAwards          MonthlyAward[]
+  auditLogs              AuditLog[]
 
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([categoryId], map: "teams_category_id_fkey")
+  @@index([oversightEntityId])
   @@map("teams")
 }
 
@@ -294,7 +314,8 @@ model TeamMember {
   teamId       String          @map("team_id")
   userId       String          @map("user_id")
   role         TeamRole        @default(VOLUNTEER)
-  customTitle  String?         @map("custom_title")
+  customTitle  String?         @map("custom_title") @db.VarChar(80)
+  permissions  Json?
   academicRole String          @default("MEMBER") @map("academic_role") // 'MEMBER', 'ADVISOR', 'LEAD'
   departmentId String?         @map("department_id")
   department   TeamDepartment? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
@@ -393,6 +414,11 @@ model Task {
   // Open Shift / Self-Serve Task
   isOpenShift     Boolean      @default(false) @map("is_open_shift")
 
+  // Exact Points & Completion Tracking
+  pointsAwarded   Int?         @map("points_awarded")
+  completedAt     DateTime?    @map("completed_at")
+  checklistItems  Json?        @map("checklist_items")
+
   submissions TaskSubmission[]
   comments    TaskComment[]
 
@@ -400,6 +426,7 @@ model Task {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([teamId, status, deadline])
+  @@index([teamId, status, completedAt])
   @@index([assignedToId, status])
   @@index([departmentId, status])
   @@index([initiativeId], map: "tasks_initiative_id_fkey")
@@ -427,9 +454,11 @@ model TaskSubmission {
 
   submittedHours Float    @map("submitted_hours")
   approvedHours  Float?   @map("approved_hours")
-  notes          String?  @db.Text
-  links          Json?
-  attachmentUrls Json?    @map("attachment_urls")
+  notes            String?  @db.Text
+  structuredReport String?  @map("structured_report") @db.Text
+  links            Json?
+  deliverableLinks Json?    @map("deliverable_links")
+  attachmentUrls   Json?    @map("attachment_urls")
 
   status              SubmissionStatus @default(PENDING)
   showcaseInPortfolio Boolean          @default(true) @map("showcase_in_portfolio")
@@ -710,5 +739,79 @@ model ProfileLink {
   @@index([userId])
   @@index([teamId])
   @@map("profile_links")
+}
+
+// -----------------------------------------------------------------------------
+// PER-TEAM MONTHLY AWARDS (FEATURE C)
+// -----------------------------------------------------------------------------
+
+model MonthlyAward {
+  id           String   @id @default(cuid())
+  teamId       String   @map("team_id")
+  userId       String   @map("user_id")
+  month        Int
+  year         Int
+  pointsEarned Int      @map("points_earned")
+  hoursEarned  Float    @map("hours_earned")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, year, month])
+  @@index([teamId, year, month])
+  @@index([userId])
+  @@map("monthly_awards")
+}
+
+// -----------------------------------------------------------------------------
+// OFFICIAL OVERSIGHT ENTITIES & AUDIT LOGS (FEATURE D)
+// -----------------------------------------------------------------------------
+
+model OversightEntity {
+  id          String   @id @default(cuid())
+  name        String   @db.VarChar(180)
+  slug        String   @unique @db.VarChar(120)
+  logoUrl     String?  @map("logo_url") @db.VarChar(512)
+  description String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  supervisors OversightSupervisor[]
+  teams       Team[]
+
+  @@map("oversight_entities")
+}
+
+model OversightSupervisor {
+  id        String   @id @default(cuid())
+  entityId  String   @map("entity_id")
+  userId    String   @map("user_id")
+  jobTitle  String?  @map("job_title") @db.VarChar(120)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  entity OversightEntity @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([entityId, userId])
+  @@index([userId])
+  @@map("oversight_supervisors")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  teamId     String   @map("team_id")
+  actorId    String   @map("actor_id")
+  action     String   @db.VarChar(80)
+  entityType String   @map("entity_type") @db.VarChar(60)
+  entityId   String   @map("entity_id")
+  metadata   Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  team  Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  actor User @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([teamId, createdAt])
+  @@index([actorId])
+  @@map("audit_logs")
 }
 

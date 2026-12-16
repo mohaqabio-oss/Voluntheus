@@ -21,6 +21,7 @@ import {
 import { useSession } from "next-auth/react";
 import { getWorkspaceContext } from "@/lib/actions/teams";
 import { getCollaborations } from "@/lib/actions/collaborations";
+import { isAdminTeamRole } from "@/lib/team-permissions";
 
 export default function CollaborationsDashboardPage() {
   const { data: session } = useSession();
@@ -115,7 +116,7 @@ export default function CollaborationsDashboardPage() {
 
   const isAuthorized =
     session?.user?.globalRole === "MASTER_ADMIN" ||
-    session?.user?.activeTeamRole === "TEAM_ADMIN";
+    isAdminTeamRole(session?.user?.activeTeamRole);
 
   if (!loading && !isAuthorized) {
     return (

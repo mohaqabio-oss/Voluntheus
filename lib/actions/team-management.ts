@@ -1,14 +1,21 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
-import { TeamRole } from "@prisma/client";
+import { revalidatePath, revalidateTag } from "next/cache";
+import { Prisma, TeamRole } from "@prisma/client";
 import { z } from "zod";
 import {
   isAuthGuardError,
-  requireTeamAdmin,
   requireTeamMember,
+  requireTeamPermission,
 } from "@/lib/auth-guards";
 import { prisma } from "@/lib/prisma";
+import { getTeamCacheTag, getUserCacheTag } from "@/lib/server/public-cache";
+import {
+  getEffectiveTeamPermissions,
+  parseTeamPermissions,
+  TEAM_PERMISSION_KEYS,
+  type TeamPermissions,
+} from "@/lib/team-permissions";
 import { dispatchTelegramAlert } from "@/lib/telegram";
 
 const idSchema = z.string().trim().min(1, "المعرف مطلوب.");
@@ -20,11 +27,23 @@ const promoteMemberSchema = z.object({
   newAcademicRole: academicRoleSchema.optional(),
 });
 
+const permissionsInputSchema = z.object({
+  canCreateTasks: z.boolean().optional(),
+  canReviewTasks: z.boolean().optional(),
+  canManageMembers: z.boolean().optional(),
+  canManageRoles: z.boolean().optional(),
+  canAssignTitles: z.boolean().optional(),
+  canManageProjects: z.boolean().optional(),
+  canManageSettings: z.boolean().optional(),
+  canManageCollaborations: z.boolean().optional(),
+});
+
 const updateMemberDetailsSchema = z.object({
   teamMemberId: idSchema,
   role: z.enum(TeamRole).optional(),
+  permissions: permissionsInputSchema.optional(),
   academicRole: academicRoleSchema.optional(),
-  customTitle: z.string().trim().max(120).nullable().optional(),
+  customTitle: z.string().trim().max(80, "الحد الأقصى للقب 80 حرفاً.").nullable().optional(),
   departmentId: z.string().trim().min(1).nullable().optional(),
 });
 
@@ -33,7 +52,7 @@ const addMemberSchema = z.object({
   email: z.string().trim().email("يرجى إدخال بريد إلكتروني صالح.").max(200),
   role: z.enum(TeamRole).default(TeamRole.VOLUNTEER),
   academicRole: academicRoleSchema.default("MEMBER"),
-  customTitle: z.string().trim().max(120).optional(),
+  customTitle: z.string().trim().max(80, "الحد الأقصى للقب 80 حرفاً.").optional(),
   departmentId: z.string().trim().min(1).nullable().optional(),
 });
 
@@ -47,6 +66,7 @@ export interface RosterMemberItem {
   teamId: string;
   userId: string;
   role: TeamRole;
+  permissions: TeamPermissions;
   academicRole: string;
   customTitle: string | null;
   departmentId: string | null;
@@ -134,7 +154,13 @@ export async function getTeamRoster(
       orderBy: { joinedAt: "asc" },
     });
 
-    return { success: true, data: members as unknown as RosterMemberItem[] };
+    return {
+      success: true,
+      data: members.map((m) => ({
+        ...m,
+        permissions: getEffectiveTeamPermissions(m.role, false, m.permissions),
+      })) as unknown as RosterMemberItem[],
+    };
   } catch (error: any) {
     console.error("[getTeamRoster Error]", error);
     return {
@@ -171,7 +197,8 @@ export async function promoteTeamMemberRole(
         teamId: true,
         role: true,
         academicRole: true,
-        user: { select: { name: true, email: true } },
+        team: { select: { slug: true } },
+        user: { select: { name: true, email: true, portfolioSlug: true } },
       },
     });
 
@@ -179,12 +206,35 @@ export async function promoteTeamMemberRole(
       return { success: false, error: "العضو المحدد غير موجود." };
     }
 
-    await requireTeamAdmin(targetMember.teamId);
+    await requireTeamPermission("canManageRoles", targetMember.teamId);
+
+    if (
+      targetMember.role === TeamRole.TEAM_OWNER &&
+      parsed.data.newRole !== TeamRole.TEAM_OWNER
+    ) {
+      return {
+        success: false,
+        error: "لا يمكن تخفيض رتبة مالك الفريق.",
+      };
+    }
+
+    if (
+      parsed.data.newRole === TeamRole.TEAM_OWNER &&
+      targetMember.role !== TeamRole.TEAM_OWNER
+    ) {
+      return {
+        success: false,
+        error: "لا يمكن تعيين رتبة مالك الفريق يدوياً.",
+      };
+    }
 
     const updated = await prisma.teamMember.update({
       where: { id: parsed.data.teamMemberId },
       data: {
         role: parsed.data.newRole,
+        ...(parsed.data.newRole === TeamRole.VOLUNTEER
+          ? { permissions: Prisma.JsonNull }
+          : {}),
         ...(parsed.data.newAcademicRole ? { academicRole: parsed.data.newAcademicRole } : {}),
       },
       include: {
@@ -202,6 +252,14 @@ export async function promoteTeamMemberRole(
     revalidatePath("/dashboard/members");
     revalidatePath("/dashboard/team");
     revalidatePath("/dashboard");
+    if (targetMember.team.slug) {
+      revalidateTag(getTeamCacheTag(targetMember.team.slug), { expire: 0 });
+      revalidatePath(`/teams/${targetMember.team.slug}`);
+    }
+    if (targetMember.user.portfolioSlug) {
+      revalidateTag(getUserCacheTag(targetMember.user.portfolioSlug), { expire: 0 });
+      revalidatePath(`/p/${targetMember.user.portfolioSlug}`);
+    }
 
     return {
       success: true,
@@ -218,6 +276,7 @@ export async function updateTeamMemberDetails(
   teamMemberId: string,
   data: {
     role?: TeamRole;
+    permissions?: Partial<TeamPermissions>;
     academicRole?: string;
     customTitle?: string | null;
     departmentId?: string | null;
@@ -227,6 +286,7 @@ export async function updateTeamMemberDetails(
     const parsed = updateMemberDetailsSchema.safeParse({
       teamMemberId,
       role: data.role,
+      permissions: data.permissions,
       academicRole: data.academicRole || undefined,
       customTitle: data.customTitle,
       departmentId: data.departmentId === "" ? null : data.departmentId,
@@ -241,19 +301,113 @@ export async function updateTeamMemberDetails(
 
     const targetMember = await prisma.teamMember.findUnique({
       where: { id: parsed.data.teamMemberId },
-      select: { teamId: true },
+      select: {
+        id: true,
+        teamId: true,
+        role: true,
+        permissions: true,
+        customTitle: true,
+        departmentId: true,
+        academicRole: true,
+        team: { select: { slug: true } },
+        user: { select: { portfolioSlug: true } },
+      },
     });
 
     if (!targetMember) {
       return { success: false, error: "العضو غير موجود." };
     }
 
-    const adminCtx = await requireTeamAdmin(targetMember.teamId);
+    const wantsRoleOrPermChange =
+      parsed.data.role !== undefined || parsed.data.permissions !== undefined;
+    const wantsTitleChange =
+      parsed.data.customTitle !== undefined &&
+      (parsed.data.customTitle || null) !== (targetMember.customTitle || null);
+    const wantsDeptOrAcademicChange =
+      parsed.data.departmentId !== undefined ||
+      parsed.data.academicRole !== undefined;
+
+    let callerCtx = await requireTeamMember(targetMember.teamId);
+
+    if (wantsRoleOrPermChange) {
+      const actuallyChangesRole =
+        parsed.data.role !== undefined && parsed.data.role !== targetMember.role;
+      const actuallyChangesPerms = parsed.data.permissions !== undefined;
+      if (actuallyChangesRole || actuallyChangesPerms) {
+        callerCtx = await requireTeamPermission("canManageRoles", targetMember.teamId);
+      }
+    }
+
+    if (wantsTitleChange) {
+      callerCtx = await requireTeamPermission("canAssignTitles", targetMember.teamId);
+    }
+
+    if (wantsDeptOrAcademicChange) {
+      callerCtx = await requireTeamPermission("canManageMembers", targetMember.teamId);
+    }
+
+    if (
+      !wantsRoleOrPermChange &&
+      !wantsTitleChange &&
+      !wantsDeptOrAcademicChange
+    ) {
+      callerCtx = await requireTeamPermission("canManageMembers", targetMember.teamId);
+    }
+
+    if (
+      targetMember.role === TeamRole.TEAM_OWNER &&
+      parsed.data.role !== undefined &&
+      parsed.data.role !== TeamRole.TEAM_OWNER
+    ) {
+      return {
+        success: false,
+        error: "لا يمكن تغيير أو تخفيض رتبة مالك الفريق.",
+      };
+    }
+
+    if (
+      parsed.data.role === TeamRole.TEAM_OWNER &&
+      targetMember.role !== TeamRole.TEAM_OWNER
+    ) {
+      return {
+        success: false,
+        error: "لا يمكن تعيين رتبة مالك الفريق يدوياً.",
+      };
+    }
+
+    const effectiveNextRole = parsed.data.role ?? targetMember.role;
+
+    let nextPermissionsUpdate: Prisma.InputJsonValue | typeof Prisma.JsonNull | undefined =
+      undefined;
+
+    if (targetMember.role === TeamRole.TEAM_OWNER) {
+      nextPermissionsUpdate = Prisma.JsonNull;
+    } else if (effectiveNextRole === TeamRole.VOLUNTEER) {
+      nextPermissionsUpdate = Prisma.JsonNull;
+    } else if (parsed.data.permissions !== undefined) {
+      const merged = parseTeamPermissions({
+        ...parseTeamPermissions(targetMember.permissions),
+        ...parsed.data.permissions,
+      });
+
+      if (!callerCtx.isMasterAdmin && !callerCtx.isTeamOwner) {
+        for (const key of TEAM_PERMISSION_KEYS) {
+          if (merged[key] === true && callerCtx.permissions[key] !== true) {
+            return {
+              success: false,
+              error: "لا يمكنك منح صلاحية لا تملكها في حسابك.",
+            };
+          }
+        }
+      }
+
+      nextPermissionsUpdate = merged as unknown as Prisma.InputJsonValue;
+    }
 
     // Ensure department belongs to the same team to prevent cross-tenant assignment
     if (parsed.data.departmentId) {
       const dept = await prisma.teamDepartment.findFirst({
-        where: { id: parsed.data.departmentId, teamId: adminCtx.teamId },
+        where: { id: parsed.data.departmentId, teamId: callerCtx.teamId },
         select: { id: true },
       });
       if (!dept) {
@@ -264,12 +418,23 @@ export async function updateTeamMemberDetails(
     const updated = await prisma.teamMember.update({
       where: { id: parsed.data.teamMemberId },
       data: {
-        ...(parsed.data.role ? { role: parsed.data.role } : {}),
-        ...(parsed.data.academicRole ? { academicRole: parsed.data.academicRole } : {}),
+        ...(parsed.data.role && targetMember.role !== TeamRole.TEAM_OWNER
+          ? { role: parsed.data.role }
+          : {}),
+        ...(nextPermissionsUpdate !== undefined
+          ? { permissions: nextPermissionsUpdate }
+          : {}),
+        ...(parsed.data.academicRole
+          ? { academicRole: parsed.data.academicRole }
+          : {}),
         customTitle:
-          parsed.data.customTitle !== undefined ? parsed.data.customTitle || null : undefined,
+          parsed.data.customTitle !== undefined
+            ? parsed.data.customTitle || null
+            : undefined,
         departmentId:
-          parsed.data.departmentId !== undefined ? parsed.data.departmentId || null : undefined,
+          parsed.data.departmentId !== undefined
+            ? parsed.data.departmentId || null
+            : undefined,
       },
       include: {
         department: true,
@@ -279,11 +444,25 @@ export async function updateTeamMemberDetails(
     revalidatePath("/dashboard/members");
     revalidatePath("/dashboard/team");
     revalidatePath("/dashboard/departments");
+    revalidatePath("/dashboard");
+    if (targetMember.team.slug) {
+      revalidateTag(getTeamCacheTag(targetMember.team.slug), { expire: 0 });
+      revalidatePath(`/teams/${targetMember.team.slug}`);
+    }
+    if (targetMember.user.portfolioSlug) {
+      revalidateTag(getUserCacheTag(targetMember.user.portfolioSlug), {
+        expire: 0,
+      });
+      revalidatePath(`/p/${targetMember.user.portfolioSlug}`);
+    }
 
     return { success: true, data: updated };
   } catch (error: any) {
     console.error("[updateTeamMemberDetails Error]", error);
-    return { success: false, error: formatActionError(error, "تعذر تحديث بيانات العضو.") };
+    return {
+      success: false,
+      error: formatActionError(error, "تعذر تحديث بيانات العضو."),
+    };
   }
 }
 
@@ -312,7 +491,25 @@ export async function addMemberToTeam(input: {
       };
     }
 
-    const adminCtx = await requireTeamAdmin(parsed.data.teamId);
+    if (parsed.data.role === TeamRole.TEAM_OWNER) {
+      return {
+        success: false,
+        error: "لا يمكن إضافة عضو برتبة مالك الفريق يدوياً.",
+      };
+    }
+
+    const adminCtx = await requireTeamPermission(
+      "canManageMembers",
+      parsed.data.teamId
+    );
+
+    if (parsed.data.role === TeamRole.TEAM_ADMIN) {
+      await requireTeamPermission("canManageRoles", adminCtx.teamId);
+    }
+
+    if (parsed.data.customTitle?.trim()) {
+      await requireTeamPermission("canAssignTitles", adminCtx.teamId);
+    }
 
     if (parsed.data.departmentId) {
       const dept = await prisma.teamDepartment.findFirst({
@@ -401,7 +598,11 @@ export async function removeTeamMember(teamMemberId: string) {
       return { success: false, error: "عضو الفريق غير موجود." };
     }
 
-    await requireTeamAdmin(member.teamId);
+    await requireTeamPermission("canManageMembers", member.teamId);
+
+    if (member.role === TeamRole.TEAM_OWNER) {
+      return { success: false, error: "لا يمكن إزالة مالك الفريق." };
+    }
 
     await prisma.teamMember.delete({
       where: { id: parsedId.data },

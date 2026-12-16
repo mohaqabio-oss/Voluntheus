@@ -13,11 +13,18 @@ import {
   AlertTriangle,
   Check,
   Calendar,
+  ListChecks,
+  Plus,
 } from "lucide-react";
 import { createTask } from "@/lib/actions/tasks";
 import { TaskPriority } from "@prisma/client";
 import { WEEKDAY_LABELS_AR } from "@/lib/arabic-labels";
 import { cn } from "@/lib/utils";
+import {
+  MAX_CHECKLIST_ITEMS,
+  SUGGESTED_CHECKLIST_PRESETS,
+  type TaskChecklistItem,
+} from "@/lib/task-deliverables";
 
 export interface SmartMemberOption {
   id?: string;
@@ -120,6 +127,8 @@ export function CreateTaskModal({
   const [dayOfWeek, setDayOfWeek] = useState<number>(1);
   const [isOpenShift, setIsOpenShift] = useState(false);
   const [aiGenerating, setAiGenerating] = useState(false);
+  const [checklistItems, setChecklistItems] = useState<TaskChecklistItem[]>([]);
+  const [newChecklistLabel, setNewChecklistLabel] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -235,7 +244,28 @@ export function CreateTaskModal({
     setDeadline("");
     setIsWeeklyRoutine(false);
     setIsOpenShift(false);
+    setChecklistItems([]);
+    setNewChecklistLabel("");
     setError(null);
+  };
+
+  const handleAddChecklistItem = (labelText?: string) => {
+    const clean = (labelText ?? newChecklistLabel).trim();
+    if (clean.length < 2) return;
+    if (checklistItems.length >= MAX_CHECKLIST_ITEMS) return;
+    if (checklistItems.some((c) => c.label === clean)) {
+      if (!labelText) setNewChecklistLabel("");
+      return;
+    }
+    setChecklistItems((prev) => [
+      ...prev,
+      { id: `chk-${Date.now()}-${prev.length + 1}`, label: clean },
+    ]);
+    if (!labelText) setNewChecklistLabel("");
+  };
+
+  const handleRemoveChecklistItem = (id: string) => {
+    setChecklistItems((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -273,6 +303,9 @@ export function CreateTaskModal({
     formData.set("dayOfWeek", isWeeklyRoutine ? String(dayOfWeek) : "");
     formData.set("isOpenShift", isOpenShift ? "true" : "false");
     formData.set("initiative", customInitiative.trim());
+    if (checklistItems.length > 0) {
+      formData.set("checklistItems", JSON.stringify(checklistItems));
+    }
 
     const res = await createTask(formData);
     setLoading(false);
@@ -700,6 +733,95 @@ export function CreateTaskModal({
                 )}
               </div>
             )}
+
+            {/* Acceptance Checklist (Optional) */}
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <ListChecks className="h-4 w-4 text-[#0D9488]" />
+                  <span className="text-xs font-bold text-[#0F172A]">
+                    قائمة معايير القبول (اختياري)
+                  </span>
+                </div>
+                <span className="text-[11px] font-semibold text-[#475569] tabular-nums">
+                  {checklistItems.length} / {MAX_CHECKLIST_ITEMS}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {SUGGESTED_CHECKLIST_PRESETS.map((preset) => {
+                  const alreadyAdded = checklistItems.some(
+                    (c) => c.label === preset
+                  );
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={
+                        alreadyAdded ||
+                        checklistItems.length >= MAX_CHECKLIST_ITEMS
+                      }
+                      onClick={() => handleAddChecklistItem(preset)}
+                      className="rounded-full border border-[#E2E8F0] bg-white hover:border-[#0D9488] hover:text-[#0D9488] px-2.5 py-1 text-[11px] font-medium text-[#475569] disabled:opacity-45 cursor-pointer transition-colors"
+                    >
+                      + {preset}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  maxLength={180}
+                  value={newChecklistLabel}
+                  onChange={(e) => setNewChecklistLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddChecklistItem();
+                    }
+                  }}
+                  placeholder="أضف شرطاً يلتزم المتطوع بتأكيده قبل التسليم..."
+                  className="flex-1 min-h-[38px] rounded-xl border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                />
+                <button
+                  type="button"
+                  disabled={
+                    newChecklistLabel.trim().length < 2 ||
+                    checklistItems.length >= MAX_CHECKLIST_ITEMS
+                  }
+                  onClick={() => handleAddChecklistItem()}
+                  className="min-h-[38px] inline-flex items-center gap-1 rounded-xl border border-[#CCFBF1] bg-[#F0FDFA] hover:bg-[#0D9488] hover:text-white px-3 py-1.5 text-xs font-bold text-[#0D9488] disabled:opacity-45 cursor-pointer transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>إضافة</span>
+                </button>
+              </div>
+
+              {checklistItems.length > 0 && (
+                <ul className="space-y-1.5">
+                  {checklistItems.map((item, idx) => (
+                    <li
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs text-[#0F172A]"
+                    >
+                      <span className="truncate">
+                        {idx + 1}. {item.label}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveChecklistItem(item.id)}
+                        aria-label="حذف البند"
+                        className="text-rose-600 hover:text-rose-700 p-1 cursor-pointer shrink-0"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
 
             {/* Sub-tag + Weekly Routine */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

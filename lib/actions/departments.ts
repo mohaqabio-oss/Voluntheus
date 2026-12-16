@@ -4,8 +4,8 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import {
   isAuthGuardError,
-  requireTeamAdmin,
   requireTeamMember,
+  requireTeamPermission,
 } from "@/lib/auth-guards";
 import { prisma } from "@/lib/prisma";
 
@@ -73,7 +73,10 @@ export async function createTeamDepartment(teamId: string, name: string) {
       };
     }
 
-    const adminCtx = await requireTeamAdmin(parsed.data.teamId);
+    const adminCtx = await requireTeamPermission(
+      "canManageMembers",
+      parsed.data.teamId
+    );
 
     const existing = await prisma.teamDepartment.findFirst({
       where: {
@@ -120,7 +123,7 @@ export async function deleteTeamDepartment(departmentId: string) {
       return { success: false, error: "القسم غير موجود." };
     }
 
-    await requireTeamAdmin(dept.teamId);
+    await requireTeamPermission("canManageMembers", dept.teamId);
 
     await prisma.$transaction([
       prisma.teamMember.updateMany({

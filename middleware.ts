@@ -46,9 +46,24 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(new URL("/dashboard", req.url));
   }
 
+  if (
+    pathname.startsWith("/oversight") &&
+    token.globalRole !== "OFFICIAL_SUPERVISOR" &&
+    token.globalRole !== "MASTER_ADMIN"
+  ) {
+    return NextResponse.redirect(new URL("/dashboard", req.url));
+  }
+
+  if (
+    pathname.startsWith("/dashboard") &&
+    token.globalRole === "OFFICIAL_SUPERVISOR"
+  ) {
+    return NextResponse.redirect(new URL("/oversight", req.url));
+  }
+
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*", "/master-admin/:path*"],
+  matcher: ["/dashboard/:path*", "/master-admin/:path*", "/oversight/:path*"],
 };

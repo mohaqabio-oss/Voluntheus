@@ -18,6 +18,8 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { getCachedPublicPortfolioBySlug } from "@/lib/server/public-cache";
 import { getTerminology } from "@/lib/terminology";
+import { formatArabicMonthYear } from "@/lib/arabic-labels";
+import { isAdminTeamRole } from "@/lib/team-permissions";
 import { PublicHeader } from "@/components/layout/public-header";
 import { PublicFooter } from "@/components/layout/public-footer";
 import { CertificateTriggerButton } from "./certificate-trigger";
@@ -86,8 +88,8 @@ export default async function PublicPortfolioPage({
   const isSelf = session?.user?.id === user.id;
   const isMasterAdmin = session?.user?.globalRole === "MASTER_ADMIN";
   const isTeamAdmin =
-    session?.user?.activeTeamRole === "TEAM_ADMIN" ||
-    Boolean(session?.user?.memberships?.some((m: any) => m.role === "TEAM_ADMIN"));
+    isAdminTeamRole(session?.user?.activeTeamRole) ||
+    Boolean(session?.user?.memberships?.some((m: any) => isAdminTeamRole(m.role)));
   const canExportPassport = Boolean(
     session?.user && (isSelf || isMasterAdmin || isTeamAdmin)
   );
@@ -215,6 +217,25 @@ export default async function PublicPortfolioPage({
                       publicContact={user.publicContact}
                       fallbackEmail={user.contactEmail}
                     />
+                    {user.memberships &&
+                      user.memberships.some((m) => m.customTitle) && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {user.memberships
+                            .filter((m) => m.customTitle)
+                            .map((m) => (
+                              <Link
+                                key={m.id}
+                                href={`/teams/${m.team.slug}`}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[#F0FDFA] border border-[#CCFBF1] px-2.5 py-0.5 text-[11px] font-bold text-[#0D9488] hover:border-[#0D9488]"
+                              >
+                                <span>{m.customTitle}</span>
+                                <span className="text-[#475569] font-medium">
+                                  • {m.team.name}
+                                </span>
+                              </Link>
+                            ))}
+                        </div>
+                      )}
                   </div>
                 </div>
 
@@ -351,45 +372,84 @@ export default async function PublicPortfolioPage({
               )}
             </div>
 
-            {parsedBadges.length === 0 ? (
+            {parsedBadges.length === 0 &&
+            (!user.monthlyAwards || user.monthlyAwards.length === 0) ? (
               <div className="bg-white rounded-2xl border border-dashed border-[#CBD5E1] p-8 text-center text-xs text-[#64748B]">
                 لا توجد أوسمة شرفية مسجلة حتى الآن.
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {parsedBadges.map((badge, idx) => {
-                  const icon =
-                    badge.id === "member_of_month" ? (
-                      <Trophy className="h-5 w-5 text-amber-600" />
-                    ) : badge.id === "punctual" ? (
-                      <Clock className="h-5 w-5 text-sky-600" />
-                    ) : badge.id === "streak" ? (
-                      <Flame className="h-5 w-5 text-[#0D9488]" />
-                    ) : badge.id === "speed" ? (
-                      <Zap className="h-5 w-5 text-amber-600" />
-                    ) : (
-                      <Award className="h-5 w-5 text-[#0D9488]" />
-                    );
+              <div className="space-y-4">
+                {user.monthlyAwards && user.monthlyAwards.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {user.monthlyAwards.map((award) => {
+                      const awardTerms = getTerminology(award.team.teamType);
+                      return (
+                        <Link
+                          key={award.id}
+                          href={`/teams/${award.team.slug}`}
+                          className="bg-white rounded-2xl border border-amber-200 p-4 shadow-xs flex items-start gap-3 hover:border-amber-400 transition-colors"
+                        >
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 border border-amber-200">
+                            <Trophy className="h-5 w-5 text-amber-600" />
+                          </div>
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                {formatArabicMonthYear(award.month, award.year)}
+                              </span>
+                            </div>
+                            <h3 className="font-bold text-[#0F172A] text-sm truncate">
+                              {awardTerms.memberOfMonthTitle} — {award.team.name}
+                            </h3>
+                            <p className="text-xs text-[#475569] tabular-nums">
+                              {award.pointsEarned} نقطة •{" "}
+                              {award.hoursEarned.toFixed(1)} ساعة معتمدة
+                            </p>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
 
-                  return (
-                    <div
-                      key={badge.id || idx}
-                      className="bg-white rounded-2xl border border-[#E2E8F0] p-4 shadow-xs flex items-start gap-3"
-                    >
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F0FDFA] border border-[#CCFBF1]">
-                        {icon}
-                      </div>
-                      <div className="min-w-0 space-y-1">
-                        <h3 className="font-bold text-[#0F172A] text-sm truncate">
-                          {badge.nameAr || badge.name}
-                        </h3>
-                        <p className="text-xs text-[#475569] leading-relaxed line-clamp-2">
-                          {badge.description || "وسام تميز وتكريم موثق على منصة فولنثيوس."}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
+                {parsedBadges.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {parsedBadges.map((badge, idx) => {
+                      const icon =
+                        badge.id === "member_of_month" ? (
+                          <Trophy className="h-5 w-5 text-amber-600" />
+                        ) : badge.id === "punctual" ? (
+                          <Clock className="h-5 w-5 text-sky-600" />
+                        ) : badge.id === "streak" ? (
+                          <Flame className="h-5 w-5 text-[#0D9488]" />
+                        ) : badge.id === "speed" ? (
+                          <Zap className="h-5 w-5 text-amber-600" />
+                        ) : (
+                          <Award className="h-5 w-5 text-[#0D9488]" />
+                        );
+
+                      return (
+                        <div
+                          key={badge.id || idx}
+                          className="bg-white rounded-2xl border border-[#E2E8F0] p-4 shadow-xs flex items-start gap-3"
+                        >
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F0FDFA] border border-[#CCFBF1]">
+                            {icon}
+                          </div>
+                          <div className="min-w-0 space-y-1">
+                            <h3 className="font-bold text-[#0F172A] text-sm truncate">
+                              {badge.nameAr || badge.name}
+                            </h3>
+                            <p className="text-xs text-[#475569] leading-relaxed line-clamp-2">
+                              {badge.description ||
+                                "وسام تميز وتكريم موثق على منصة فولنثيوس."}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </section>

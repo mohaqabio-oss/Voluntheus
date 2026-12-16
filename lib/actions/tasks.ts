@@ -13,11 +13,56 @@ import {
   requireSession,
   requireTeamAdmin,
   requireTeamMember,
+  requireTeamPermission,
 } from "@/lib/auth-guards";
+import { calculateTaskApprovalPoints } from "@/lib/team-permissions";
 import { dispatchTelegramAlert, broadcastOpenShiftTask } from "@/lib/telegram";
+import {
+  MAX_CHECKLIST_ITEMS,
+  MAX_DELIVERABLE_LINKS,
+  parseChecklistItems,
+  type DeliverableLinkItem,
+  type TaskChecklistItem,
+} from "@/lib/task-deliverables";
 import { startOfMonth, endOfMonth, startOfWeek, endOfWeek, addDays, format } from "date-fns";
 
 const idSchema = z.string().trim().min(1, "المعرف مطلوب.");
+
+const httpsOnlyUrlSchema = z
+  .string()
+  .trim()
+  .min(1, "الرابط مطلوب.")
+  .max(512, "الحد الأقصى للرابط 512 حرفاً.")
+  .refine(
+    (val) => {
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === "https:" && Boolean(parsed.hostname);
+      } catch {
+        return false;
+      }
+    },
+    { message: "يجب أن يبدأ الرابط الآمن بـ https:// فقط." }
+  );
+
+const checklistItemSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  label: z
+    .string()
+    .trim()
+    .min(2, "نص بند التحقق قصير جداً.")
+    .max(180, "الحد الأقصى لبند التحقق 180 حرفاً."),
+});
+
+const deliverableLinkSchema = z.object({
+  label: z
+    .string()
+    .trim()
+    .min(2, "يرجى إدخال عنوان للرابط.")
+    .max(120, "الحد الأقصى لعنوان الرابط 120 حرفاً."),
+  url: httpsOnlyUrlSchema,
+  category: z.enum(["FINAL", "SOURCE", "REPORT", "OTHER"]),
+});
 
 const createTaskSchema = z.object({
   initiativeId: z.string().trim().min(1, "يرجى تحديد المبادرة التابعة لها المهمة."),
@@ -56,6 +101,11 @@ const createTaskSchema = z.object({
   isWeeklyRoutine: z.boolean().default(false),
   dayOfWeek: z.coerce.number().int().min(0).max(6).nullable().optional(),
   isOpenShift: z.boolean().default(false),
+  checklistItems: z
+    .array(checklistItemSchema)
+    .max(MAX_CHECKLIST_ITEMS, "الحد الأقصى لبنود قائمة التحقق هو 12 بنداً.")
+    .optional()
+    .default([]),
 });
 
 const updateTaskStatusSchema = z.object({
@@ -75,16 +125,35 @@ const rejectTaskSchema = z.object({
 const submitTaskWorkSchema = z
   .object({
     taskId: idSchema,
-    submissionText: z.string().trim().max(5000).optional(),
+    submissionText: z.string().trim().max(8000).optional(),
+    structuredReport: z
+      .string()
+      .trim()
+      .max(8000, "تقرير الإنجاز طويل جداً.")
+      .optional(),
     submissionUrl: z
       .string()
       .trim()
-      .max(2000)
+      .max(512)
       .optional()
       .refine(
-        (val) => !val || /^https?:\/\/.+/i.test(val),
-        "يرجى إدخال رابط سحابي صالح يبدأ بـ http:// أو https://"
+        (val) => {
+          if (!val) return true;
+          try {
+            const parsed = new URL(val);
+            return parsed.protocol === "https:" && Boolean(parsed.hostname);
+          } catch {
+            return false;
+          }
+        },
+        "يرجى إدخال رابط سحابي آمن يبدأ بـ https://"
       ),
+    deliverableLinks: z
+      .array(deliverableLinkSchema)
+      .max(MAX_DELIVERABLE_LINKS, "الحد الأقصى هو 5 روابط تسليم فقط.")
+      .optional()
+      .default([]),
+    checklistConfirmed: z.boolean().optional().default(false),
     isHoursDisputed: z.boolean().default(false),
     actualHoursSpent: z.coerce.number().positive().max(500).optional(),
     disputeReason: z.string().trim().max(2000).optional(),
@@ -219,6 +288,7 @@ export async function getTasks(filters?: {
         isWeeklyRoutine: true,
         dayOfWeek: true,
         isOpenShift: true,
+        checklistItems: true,
         submissionText: true,
         submissionUrl: true,
         createdAt: true,
@@ -231,7 +301,7 @@ export async function getTasks(filters?: {
             id: true,
             title: true,
             team: {
-              select: { id: true, name: true },
+              select: { id: true, name: true, driveFolderUrl: true },
             },
           },
         },
@@ -282,7 +352,7 @@ export async function getTaskDetails(taskId: string) {
         parentInitiative: {
           include: {
             team: {
-              select: { id: true, name: true, slug: true },
+              select: { id: true, name: true, slug: true, driveFolderUrl: true },
             },
           },
         },
@@ -351,6 +421,7 @@ export type CreateTaskInput = {
   isWeeklyRoutine?: boolean;
   dayOfWeek?: number | null;
   isOpenShift?: boolean;
+  checklistItems?: TaskChecklistItem[];
 };
 
 export async function createTask(input: CreateTaskInput | FormData) {
@@ -362,6 +433,15 @@ export async function createTask(input: CreateTaskInput | FormData) {
       const rawWeekly = formData.get("isWeeklyRoutine") || formData.get("weekly_routine");
       const rawOpenShift = formData.get("isOpenShift") || formData.get("open_shift");
       const rawDay = formData.get("dayOfWeek") || formData.get("day_of_week");
+      const rawChecklist = formData.get("checklistItems")?.toString() || "";
+      let parsedChecklist: unknown = [];
+      if (rawChecklist) {
+        try {
+          parsedChecklist = JSON.parse(rawChecklist);
+        } catch {
+          parsedChecklist = [];
+        }
+      }
 
       rawPayload = {
         initiativeId: (formData.get("initiativeId") || formData.get("initiative_id") || "").toString(),
@@ -376,6 +456,7 @@ export async function createTask(input: CreateTaskInput | FormData) {
         isWeeklyRoutine: rawWeekly === "true" || rawWeekly === "on" || rawWeekly === "1",
         dayOfWeek: rawDay !== null && rawDay !== "" ? rawDay.toString() : null,
         isOpenShift: rawOpenShift === "true" || rawOpenShift === "on" || rawOpenShift === "1",
+        checklistItems: parsedChecklist,
       };
     } else {
       rawPayload = {
@@ -391,6 +472,7 @@ export async function createTask(input: CreateTaskInput | FormData) {
         isWeeklyRoutine: Boolean(input.isWeeklyRoutine),
         dayOfWeek: input.isWeeklyRoutine ? (input.dayOfWeek ?? null) : null,
         isOpenShift: Boolean(input.isOpenShift),
+        checklistItems: input.checklistItems ?? [],
       };
     }
 
@@ -413,7 +495,10 @@ export async function createTask(input: CreateTaskInput | FormData) {
       return { success: false, error: "المبادرة المحددة غير موجودة." };
     }
 
-    const adminCtx = await requireTeamAdmin(initiativeRecord.teamId);
+    const adminCtx = await requireTeamPermission(
+      "canCreateTasks",
+      initiativeRecord.teamId
+    );
 
     if (data.departmentId) {
       const dept = await prisma.teamDepartment.findFirst({
@@ -459,6 +544,9 @@ export async function createTask(input: CreateTaskInput | FormData) {
         isWeeklyRoutine: data.isWeeklyRoutine,
         dayOfWeek: data.isWeeklyRoutine ? (data.dayOfWeek ?? null) : null,
         isOpenShift: data.isOpenShift,
+        ...(data.checklistItems.length > 0
+          ? { checklistItems: data.checklistItems }
+          : {}),
       },
       include: {
         department: {
@@ -635,7 +723,7 @@ export async function updateTaskStatus(taskId: string, status: TaskStatus) {
     }
 
     const owningTeamId = existing.teamId || existing.parentInitiative.teamId;
-    await requireTeamAdmin(owningTeamId);
+    await requireTeamPermission("canCreateTasks", owningTeamId);
 
     const updated = await prisma.task.update({
       where: { id: parsed.data.taskId },
@@ -647,7 +735,7 @@ export async function updateTaskStatus(taskId: string, status: TaskStatus) {
             team: {
               include: {
                 members: {
-                  where: { role: "TEAM_ADMIN" },
+                  where: { role: { in: ["TEAM_OWNER", "TEAM_ADMIN"] } },
                 },
               },
             },
@@ -941,7 +1029,10 @@ export async function rejectTask(taskId: string, rejectionReason: string, _userI
     });
 
     const teamAdmins = await prisma.teamMember.findMany({
-      where: { teamId: owningTeamId, role: "TEAM_ADMIN" },
+      where: {
+        teamId: owningTeamId,
+        role: { in: ["TEAM_OWNER", "TEAM_ADMIN"] },
+      },
       select: { userId: true },
     });
 
@@ -971,13 +1062,68 @@ export async function rejectTask(taskId: string, rejectionReason: string, _userI
 }
 
 /**
+ * Pure read helper fetching task acceptance checklist and team Drive folder URL for SubmitWorkModal.
+ */
+export async function getTaskSubmissionContext(taskId: string): Promise<{
+  success: boolean;
+  data?: { checklistItems: TaskChecklistItem[]; driveFolderUrl: string | null };
+  error?: string;
+}> {
+  try {
+    const parsedId = idSchema.safeParse(taskId);
+    if (!parsedId.success) {
+      return { success: false, error: "معرف المهمة غير صالح." };
+    }
+
+    const task = await prisma.task.findUnique({
+      where: { id: parsedId.data },
+      select: {
+        teamId: true,
+        checklistItems: true,
+        parentInitiative: {
+          select: {
+            teamId: true,
+            team: {
+              select: { driveFolderUrl: true },
+            },
+          },
+        },
+      },
+    });
+
+    if (!task) {
+      return { success: false, error: "المهمة غير موجودة." };
+    }
+
+    const owningTeamId = task.teamId || task.parentInitiative.teamId;
+    await requireTeamMember(owningTeamId);
+
+    return {
+      success: true,
+      data: {
+        checklistItems: parseChecklistItems(task.checklistItems),
+        driveFolderUrl: task.parentInitiative.team.driveFolderUrl || null,
+      },
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: formatActionError(error, "تعذر جلب متطلبات التسليم."),
+    };
+  }
+}
+
+/**
  * Assignee submits work and logs claimed hours (IN_PROGRESS -> IN_REVIEW)
  */
 export async function submitTaskWork(input: {
   taskId: string;
   volunteerId?: string;
   submissionText?: string;
+  structuredReport?: string;
   submissionUrl?: string;
+  deliverableLinks?: DeliverableLinkItem[];
+  checklistConfirmed?: boolean;
   isHoursDisputed?: boolean;
   actualHoursSpent?: number;
   disputeReason?: string;
@@ -986,7 +1132,10 @@ export async function submitTaskWork(input: {
     const parsed = submitTaskWorkSchema.safeParse({
       taskId: input.taskId,
       submissionText: input.submissionText,
+      structuredReport: input.structuredReport,
       submissionUrl: input.submissionUrl,
+      deliverableLinks: input.deliverableLinks ?? [],
+      checklistConfirmed: Boolean(input.checklistConfirmed),
       isHoursDisputed: Boolean(input.isHoursDisputed),
       actualHoursSpent: input.isHoursDisputed ? input.actualHoursSpent : undefined,
       disputeReason: input.isHoursDisputed ? input.disputeReason : undefined,
@@ -1024,6 +1173,32 @@ export async function submitTaskWork(input: {
       return { success: false, error: "تم اعتماد هذه المهمة وإغلاقها مسبقاً." };
     }
 
+    const requiredChecklist = parseChecklistItems(task.checklistItems);
+    if (requiredChecklist.length > 0 && !data.checklistConfirmed) {
+      return {
+        success: false,
+        error: "يرجى التحقق من جميع بنود قائمة القبول قبل تسليم العمل.",
+      };
+    }
+
+    const normalizedDeliverableLinks: DeliverableLinkItem[] =
+      data.deliverableLinks.length > 0
+        ? data.deliverableLinks
+        : data.submissionUrl
+        ? [
+            {
+              label: "رابط العمل المسلّم",
+              url: data.submissionUrl,
+              category: "FINAL",
+            },
+          ]
+        : [];
+
+    const effectiveReport =
+      data.structuredReport || data.submissionText || null;
+    const primaryUrl =
+      normalizedDeliverableLinks[0]?.url || data.submissionUrl || null;
+
     const isDisputed = data.isHoursDisputed;
     const actualHours = isDisputed && data.actualHoursSpent ? data.actualHoursSpent : null;
     const dispReason = isDisputed && data.disputeReason ? data.disputeReason : null;
@@ -1035,8 +1210,8 @@ export async function submitTaskWork(input: {
         data: {
           teamId: owningTeamId,
           status: TaskStatus.IN_REVIEW,
-          submissionText: data.submissionText || null,
-          submissionUrl: data.submissionUrl || null,
+          submissionText: effectiveReport,
+          submissionUrl: primaryUrl,
           isHoursDisputed: isDisputed,
           actualHoursSpent: actualHours,
           disputeReason: dispReason,
@@ -1047,8 +1222,13 @@ export async function submitTaskWork(input: {
           taskId: data.taskId,
           volunteerId: memberCtx.userId,
           submittedHours: claimedHours,
-          notes: data.submissionText || null,
-          links: data.submissionUrl ? [data.submissionUrl] : [],
+          notes: effectiveReport,
+          structuredReport: effectiveReport,
+          links: normalizedDeliverableLinks.map((l) => l.url),
+          deliverableLinks:
+            normalizedDeliverableLinks.length > 0
+              ? (normalizedDeliverableLinks as unknown as any)
+              : undefined,
           status: isDisputed ? SubmissionStatus.DISPUTED : SubmissionStatus.PENDING,
           disputeStatus: isDisputed ? DisputeStatus.OPEN : null,
           disputeReason: dispReason,
@@ -1059,7 +1239,10 @@ export async function submitTaskWork(input: {
     ]);
 
     const teamAdmins = await prisma.teamMember.findMany({
-      where: { teamId: owningTeamId, role: "TEAM_ADMIN" },
+      where: {
+        teamId: owningTeamId,
+        role: { in: ["TEAM_OWNER", "TEAM_ADMIN"] },
+      },
       select: { userId: true },
     });
 
@@ -1133,7 +1316,7 @@ export async function approveTask(input: {
     }
 
     const owningTeamId = task.teamId || task.parentInitiative.teamId;
-    const adminCtx = await requireTeamAdmin(owningTeamId);
+    const adminCtx = await requireTeamPermission("canReviewTasks", owningTeamId);
 
     if (task.status !== TaskStatus.IN_REVIEW) {
       return {
@@ -1148,17 +1331,30 @@ export async function approveTask(input: {
     const hoursToCredit =
       parsed.data.approvedHours ??
       (task.isHoursDisputed && task.actualHoursSpent ? task.actualHoursSpent : task.estimatedHours);
-    const earnedXp = Math.max(10, Math.round(hoursToCredit * 100));
     const targetSubmissionId = input.submissionId || task.submissions[0]?.id;
     const creditUserId = task.assignedToId || task.submissions[0]?.volunteerId || null;
     const now = new Date();
-    const completedOnTime = !task.deadline || now.getTime() <= task.deadline.getTime();
+    const submittedAt = task.submissions[0]?.createdAt ?? now;
+    const completedOnTime = !task.deadline || submittedAt.getTime() <= task.deadline.getTime();
     const completionMinutes = Math.max(
       1,
       Math.round((now.getTime() - task.createdAt.getTime()) / 60_000)
     );
 
-    const updatedTask = await prisma.$transaction(async (tx) => {
+    const txResult = await prisma.$transaction(async (tx) => {
+      const teamConfig = await tx.team.findUnique({
+        where: { id: adminCtx.teamId },
+        select: { pointsPerHour: true, onTimeBonusPercent: true },
+      });
+
+      const { totalPoints } = calculateTaskApprovalPoints({
+        verifiedHours: hoursToCredit,
+        pointsPerHour: teamConfig?.pointsPerHour ?? 100,
+        onTimeBonusPercent: teamConfig?.onTimeBonusPercent ?? 25,
+        completedOnTime,
+        isOpenShift: task.isOpenShift,
+      });
+
       // Atomic idempotent state transition: only IN_REVIEW -> COMPLETED succeeds
       const lock = await tx.task.updateMany({
         where: {
@@ -1169,6 +1365,8 @@ export async function approveTask(input: {
         data: {
           teamId: adminCtx.teamId,
           status: TaskStatus.COMPLETED,
+          pointsAwarded: totalPoints,
+          completedAt: now,
         },
       });
 
@@ -1219,7 +1417,7 @@ export async function approveTask(input: {
           where: { id: creditUserId },
           data: {
             totalVerifiedHours: { increment: hoursToCredit },
-            xp: { increment: earnedXp },
+            xp: { increment: totalPoints },
             currentStreak: nextStreak,
             maxStreak: nextMaxStreak,
             ...(completedOnTime ? { timelySubmissions: { increment: 1 } } : {}),
@@ -1228,8 +1426,30 @@ export async function approveTask(input: {
         });
       }
 
-      return tx.task.findUnique({ where: { id: task.id } });
+      await tx.auditLog.create({
+        data: {
+          teamId: adminCtx.teamId,
+          actorId: adminCtx.userId,
+          action: "TASK_APPROVED",
+          entityType: "Task",
+          entityId: task.id,
+          metadata: {
+            taskTitle: task.title,
+            volunteerId: creditUserId,
+            verifiedHours: hoursToCredit,
+            pointsAwarded: totalPoints,
+            completedOnTime,
+            submissionId: targetSubmissionId ?? null,
+          },
+        },
+      });
+
+      const taskRow = await tx.task.findUnique({ where: { id: task.id } });
+      return { taskRow, totalPoints };
     });
+
+    const updatedTask = txResult.taskRow;
+    const earnedXp = txResult.totalPoints;
 
     if (creditUserId) {
       await dispatchTelegramAlert({
@@ -1315,7 +1535,7 @@ export async function requestTaskChanges(input: {
     }
 
     const owningTeamId = task.teamId || task.parentInitiative.teamId;
-    const adminCtx = await requireTeamAdmin(owningTeamId);
+    const adminCtx = await requireTeamPermission("canReviewTasks", owningTeamId);
 
     const [updated] = await prisma.$transaction([
       prisma.task.update({
@@ -1366,7 +1586,7 @@ export async function getPendingSubmissions(
   options?: { take?: number; skip?: number }
 ) {
   try {
-    const adminCtx = await requireTeamAdmin(teamId);
+    const adminCtx = await requireTeamPermission("canReviewTasks", teamId);
 
     const submissions = await prisma.taskSubmission.findMany({
       where: {
@@ -1414,7 +1634,7 @@ export async function getDisputedSubmissions(
   options?: { take?: number; skip?: number }
 ) {
   try {
-    const adminCtx = await requireTeamAdmin(teamId);
+    const adminCtx = await requireTeamPermission("canReviewTasks", teamId);
 
     const submissions = await prisma.taskSubmission.findMany({
       where: {
@@ -1576,7 +1796,7 @@ export async function rejectSubmission(input: {
     }
 
     const owningTeamId = submission.task.teamId || submission.task.parentInitiative.teamId;
-    const adminCtx = await requireTeamAdmin(owningTeamId);
+    const adminCtx = await requireTeamPermission("canReviewTasks", owningTeamId);
 
     const [updatedSubmission] = await prisma.$transaction([
       prisma.taskSubmission.update({
@@ -1656,21 +1876,36 @@ export async function resolveDispute(input: {
     }
 
     const owningTeamId = submission.task.teamId || submission.task.parentInitiative.teamId;
-    const adminCtx = await requireTeamAdmin(owningTeamId);
+    const adminCtx = await requireTeamPermission("canReviewTasks", owningTeamId);
 
     const isApproved = parsed.data.resolution === "RESOLVED_APPROVED";
     const hoursToCredit = isApproved ? parsed.data.approvedHours : 0;
-    const earnedXp = hoursToCredit > 0 ? Math.max(10, Math.round(hoursToCredit * 100)) : 0;
     const now = new Date();
     const completedOnTime =
-      !submission.task.deadline || now.getTime() <= submission.task.deadline.getTime();
+      !submission.task.deadline ||
+      submission.createdAt.getTime() <= submission.task.deadline.getTime();
     const completionMinutes = Math.max(
       1,
       Math.round((now.getTime() - submission.task.createdAt.getTime()) / 60_000)
     );
 
     const updatedSubmission = await prisma.$transaction(async (tx) => {
+      let earnedXp = 0;
       if (isApproved) {
+        const teamConfig = await tx.team.findUnique({
+          where: { id: adminCtx.teamId },
+          select: { pointsPerHour: true, onTimeBonusPercent: true },
+        });
+        if (hoursToCredit > 0) {
+          earnedXp = calculateTaskApprovalPoints({
+            verifiedHours: hoursToCredit,
+            pointsPerHour: teamConfig?.pointsPerHour ?? 100,
+            onTimeBonusPercent: teamConfig?.onTimeBonusPercent ?? 25,
+            completedOnTime,
+            isOpenShift: submission.task.isOpenShift,
+          }).totalPoints;
+        }
+
         const taskLock = await tx.task.updateMany({
           where: {
             id: submission.taskId,
@@ -1680,6 +1915,8 @@ export async function resolveDispute(input: {
           data: {
             teamId: adminCtx.teamId,
             status: TaskStatus.COMPLETED,
+            pointsAwarded: earnedXp,
+            completedAt: now,
           },
         });
 
@@ -1741,6 +1978,26 @@ export async function resolveDispute(input: {
             maxStreak: nextMaxStreak,
             ...(completedOnTime ? { timelySubmissions: { increment: 1 } } : {}),
             fastestCompletionTime: nextFastest,
+          },
+        });
+      }
+
+      if (isApproved) {
+        await tx.auditLog.create({
+          data: {
+            teamId: adminCtx.teamId,
+            actorId: adminCtx.userId,
+            action: "DISPUTE_APPROVED",
+            entityType: "Task",
+            entityId: submission.taskId,
+            metadata: {
+              taskTitle: submission.task.title,
+              volunteerId: submission.volunteerId,
+              verifiedHours: hoursToCredit,
+              pointsAwarded: earnedXp,
+              completedOnTime,
+              submissionId: submission.id,
+            },
           },
         });
       }

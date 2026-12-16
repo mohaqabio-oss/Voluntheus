@@ -6,7 +6,7 @@ import { ProfileEntryType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   requireSession,
-  requireTeamAdmin,
+  requireTeamPermission,
   isAuthGuardError,
 } from "@/lib/auth-guards";
 import { getTeamCacheTag, getUserCacheTag } from "@/lib/server/public-cache";
@@ -200,7 +200,10 @@ async function resolveAuthorizedScope(
     };
   }
 
-  const adminCtx = await requireTeamAdmin(parsedScope.teamId);
+  const adminCtx = await requireTeamPermission(
+    "canManageSettings",
+    parsedScope.teamId
+  );
   return {
     kind: "TEAM",
     userId: null,

@@ -7,8 +7,8 @@ import { prisma } from "@/lib/prisma";
 import { getTeamCacheTag } from "@/lib/server/public-cache";
 import {
   isAuthGuardError,
-  requireTeamAdmin,
   requireTeamMember,
+  requireTeamPermission,
 } from "@/lib/auth-guards";
 
 const createInitiativeSchema = z.object({
@@ -83,7 +83,10 @@ export async function createInitiative(input: {
       };
     }
 
-    const adminCtx = await requireTeamAdmin(parsed.data.teamId);
+    const adminCtx = await requireTeamPermission(
+      "canManageProjects",
+      parsed.data.teamId
+    );
 
     const baseSlug = parsed.data.title
       .toLowerCase()
@@ -142,7 +145,10 @@ export async function updateInitiativeStatus(id: string, status: InitiativeStatu
       return { success: false, error: "المبادرة غير موجودة." };
     }
 
-    const adminCtx = await requireTeamAdmin(existing.teamId);
+    const adminCtx = await requireTeamPermission(
+      "canManageProjects",
+      existing.teamId
+    );
 
     const updated = await prisma.initiative.update({
       where: { id: parsed.data.id },
