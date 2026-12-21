@@ -28,7 +28,7 @@
   body {
     background-color: var(--bg);
     color: var(--text);
-    font-family: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+    font-family: var(--font-adir), system-ui, -apple-system, sans-serif;
     font-feature-settings: "rlig" 1, "calt" 1;
     min-height: 100vh;
     -webkit-font-smoothing: antialiased;
@@ -65,6 +65,7 @@
   body {
     background: #ffffff !important;
     color: #0f172a !important;
+    font-family: var(--font-adir), system-ui, -apple-system, sans-serif !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }

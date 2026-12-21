@@ -17,6 +17,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { getCachedPublicPortfolioBySlug } from "@/lib/server/public-cache";
+import { getCachedSiteContent } from "@/lib/server/site-content-cache";
 import { getTerminology } from "@/lib/terminology";
 import { formatArabicMonthYear } from "@/lib/arabic-labels";
 import { isAdminTeamRole } from "@/lib/team-permissions";
@@ -39,7 +40,10 @@ export async function generateMetadata({
   params,
 }: PortfolioPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const user = await getCachedPublicPortfolioBySlug(slug);
+  const [user, siteContent] = await Promise.all([
+    getCachedPublicPortfolioBySlug(slug),
+    getCachedSiteContent(),
+  ]);
 
   if (!user) {
     return {
@@ -73,7 +77,10 @@ export default async function PublicPortfolioPage({
   params,
 }: PortfolioPageProps) {
   const { slug } = await params;
-  const user = await getCachedPublicPortfolioBySlug(slug);
+  const [user, siteContent] = await Promise.all([
+    getCachedPublicPortfolioBySlug(slug),
+    getCachedSiteContent(),
+  ]);
 
   if (!user) {
     notFound();
@@ -558,7 +565,7 @@ export default async function PublicPortfolioPage({
       </main>
 
       <div className="print:hidden">
-        <PublicFooter />
+        <PublicFooter footer={siteContent.footer} />
       </div>
     </div>
   );

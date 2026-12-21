@@ -1,7 +1,7 @@
 datasource db {
-  provider = "mysql"
-  url      = env("DATABASE_URL")
-  // Note: For SaaS MySQL pooling, ensure DATABASE_URL appends ?connection_limit=5
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 generator client {
@@ -92,6 +92,13 @@ enum ProfileEntryType {
   CERTIFICATE
   COMPETITION
   VOLUNTEERING
+}
+
+enum PartnerCategory {
+  SPONSOR
+  SUPPORTER
+  PARTNER
+  COLLABORATION
 }
 
 // -----------------------------------------------------------------------------
@@ -236,7 +243,7 @@ model Team {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@index([categoryId], map: "teams_category_id_fkey")
+  @@index([categoryId])
   @@index([oversightEntityId])
   @@map("teams")
 }
@@ -256,7 +263,7 @@ model TeamProject {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  @@index([teamId], map: "team_projects_team_id_fkey")
+  @@index([teamId])
   @@map("team_projects")
 }
 
@@ -277,8 +284,8 @@ model Review {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@index([teamId], map: "reviews_team_id_fkey")
-  @@index([userId], map: "reviews_user_id_fkey")
+  @@index([teamId])
+  @@index([userId])
   @@map("reviews")
 }
 
@@ -328,8 +335,8 @@ model TeamMember {
   @@unique([teamId, userId])
   @@index([teamId, userId])
   @@index([teamId])
-  @@index([userId], map: "team_members_user_id_fkey")
-  @@index([departmentId], map: "team_members_department_id_fkey")
+  @@index([userId])
+  @@index([departmentId])
   @@map("team_members")
 }
 
@@ -362,7 +369,7 @@ model Initiative {
   @@unique([teamId, slug])
   @@index([teamId])
   @@index([status])
-  @@index([createdById], map: "initiatives_created_by_id_fkey")
+  @@index([createdById])
   @@map("initiatives")
 }
 
@@ -431,9 +438,9 @@ model Task {
   @@index([status, reminder6hSent, deadline])
   @@index([assignedToId, status])
   @@index([departmentId, status])
-  @@index([initiativeId], map: "tasks_initiative_id_fkey")
-  @@index([assignedToId], map: "tasks_assigned_to_id_fkey")
-  @@index([createdById], map: "tasks_created_by_id_fkey")
+  @@index([initiativeId])
+  @@index([assignedToId])
+  @@index([createdById])
   @@index([status])
   @@index([priority])
   @@index([deadline])
@@ -483,14 +490,14 @@ model TaskSubmission {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@index([taskId], map: "task_submissions_task_id_fkey")
+  @@index([taskId])
   @@index([taskId, status])
   @@index([taskId, status, reviewedAt])
-  @@index([volunteerId], map: "task_submissions_volunteer_id_fkey")
+  @@index([volunteerId])
   @@index([volunteerId, createdAt])
   @@index([volunteerId, status])
-  @@index([reviewedById], map: "task_submissions_reviewed_by_id_fkey")
-  @@index([disputedById], map: "task_submissions_disputed_by_id_fkey")
+  @@index([reviewedById])
+  @@index([disputedById])
   @@index([status])
   @@index([disputeStatus])
   @@index([createdAt])
@@ -520,9 +527,9 @@ model TaskComment {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@index([taskId], map: "task_comments_task_id_fkey")
-  @@index([authorId], map: "task_comments_author_id_fkey")
-  @@index([parentId], map: "task_comments_parent_id_fkey")
+  @@index([taskId])
+  @@index([authorId])
+  @@index([parentId])
   @@map("task_comments")
 }
 
@@ -579,8 +586,8 @@ model Certificate {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  @@index([teamId], map: "certificates_team_id_fkey")
-  @@index([userId], map: "certificates_user_id_fkey")
+  @@index([teamId])
+  @@index([userId])
   @@map("certificates")
 }
 
@@ -596,7 +603,7 @@ model PlatformFeedback {
   user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt   DateTime @default(now()) @map("created_at")
 
-  @@index([userId], map: "platform_feedback_user_id_fkey")
+  @@index([userId])
   @@map("platform_feedback")
 }
 
@@ -619,8 +626,8 @@ model TeamApplication {
   status        ApplicationStatus @default(PENDING)
   createdAt     DateTime          @default(now()) @map("created_at")
 
-  @@index([teamId], map: "team_applications_team_id_fkey")
-  @@index([userId], map: "team_applications_user_id_fkey")
+  @@index([teamId])
+  @@index([userId])
   @@map("team_applications")
 }
 
@@ -632,7 +639,7 @@ model TeamCustomQuestion {
   isRequired Boolean  @default(true) @map("is_required")
   createdAt  DateTime @default(now()) @map("created_at")
 
-  @@index([teamId], map: "team_custom_questions_team_id_fkey")
+  @@index([teamId])
   @@map("team_custom_questions")
 }
 
@@ -819,5 +826,35 @@ model AuditLog {
   @@index([teamId, createdAt])
   @@index([actorId])
   @@map("audit_logs")
+}
+
+// -----------------------------------------------------------------------------
+// PLATFORM PARTNERS, SPONSORS & EDITABLE CMS CONTENT
+// -----------------------------------------------------------------------------
+
+model PlatformPartner {
+  id           String          @id @default(cuid())
+  name         String          @db.VarChar(160)
+  category     PartnerCategory @default(PARTNER)
+  logoUrl      String?         @map("logo_url") @db.VarChar(512)
+  websiteUrl   String?         @map("website_url") @db.VarChar(512)
+  description  String?         @db.VarChar(300)
+  displayOrder Int             @default(0) @map("display_order")
+  isVisible    Boolean         @default(true) @map("is_visible")
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  @@index([isVisible, displayOrder])
+  @@map("platform_partners")
+}
+
+model SiteContent {
+  id          String   @id @default("default")
+  footerJson  Json?    @map("footer_json")
+  aboutJson   Json?    @map("about_json")
+  landingJson Json?    @map("landing_json")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("site_content")
 }
 

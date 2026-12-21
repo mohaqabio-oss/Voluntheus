@@ -1,4 +1,4 @@
-export type MediaUploadFolder = "avatars" | "logos" | "signatures";
+export type MediaUploadFolder = "avatars" | "logos" | "signatures" | "partners";
 
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2MB
 const ALLOWED_TYPES = new Set([

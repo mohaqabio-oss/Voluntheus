@@ -18,6 +18,7 @@ import {
   Award,
 } from "lucide-react";
 import { getCachedPublicTeamBySlug } from "@/lib/server/public-cache";
+import { getCachedSiteContent } from "@/lib/server/site-content-cache";
 import { getTerminology } from "@/lib/terminology";
 import { formatArabicMonthYear } from "@/lib/arabic-labels";
 import { isAdminTeamRole } from "@/lib/team-permissions";
@@ -59,7 +60,10 @@ export async function generateMetadata({
   params,
 }: TeamPageProps): Promise<Metadata> {
   const { slug } = await params;
-  const team = await getCachedPublicTeamBySlug(slug);
+  const [team, siteContent] = await Promise.all([
+    getCachedPublicTeamBySlug(slug),
+    getCachedSiteContent(),
+  ]);
 
   if (!team) {
     return {
@@ -90,7 +94,10 @@ export async function generateMetadata({
 
 export default async function PublicTeamHubPage({ params }: TeamPageProps) {
   const { slug } = await params;
-  const team = await getCachedPublicTeamBySlug(slug);
+  const [team, siteContent] = await Promise.all([
+    getCachedPublicTeamBySlug(slug),
+    getCachedSiteContent(),
+  ]);
 
   if (!team) {
     notFound();
@@ -688,7 +695,7 @@ export default async function PublicTeamHubPage({ params }: TeamPageProps) {
         </div>
       </main>
 
-      <PublicFooter />
+      <PublicFooter footer={siteContent.footer} />
     </div>
   );
 }

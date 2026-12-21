@@ -71,8 +71,8 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ['"IBM Plex Sans Arabic"', ...defaultTheme.fontFamily.sans],
-        arabic: ['"IBM Plex Sans Arabic"', ...defaultTheme.fontFamily.sans],
+        sans: ["var(--font-adir)", ...defaultTheme.fontFamily.sans],
+        arabic: ["var(--font-adir)", ...defaultTheme.fontFamily.sans],
       },
       borderRadius: {
         lg: "var(--radius)",

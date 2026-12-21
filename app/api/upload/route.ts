@@ -15,12 +15,15 @@ const ALLOWED_MIME_TO_EXT: Record<string, string> = {
   "image/gif": "gif",
 };
 
-const folderSchema = z.enum(["avatars", "logos", "signatures"]).default("avatars");
+const folderSchema = z
+  .enum(["avatars", "logos", "signatures", "partners"])
+  .default("avatars");
 
 const FOLDER_MAX_DIMENSIONS: Record<UploadFolder, number> = {
   avatars: 512,
   logos: 640,
   signatures: 800,
+  partners: 640,
 };
 
 /**

@@ -48,8 +48,8 @@ export async function getPublicTeams(filters?: {
     if (filters?.search && filters.search.trim()) {
       const q = filters.search.trim();
       whereClause.OR = [
-        { name: { contains: q } },
-        { description: { contains: q } },
+        { name: { contains: q, mode: "insensitive" } },
+        { description: { contains: q, mode: "insensitive" } },
       ];
     }
 

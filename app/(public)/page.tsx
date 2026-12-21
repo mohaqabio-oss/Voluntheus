@@ -20,6 +20,11 @@ import {
 } from "lucide-react";
 import { Hero } from "@/components/ui/animated-hero";
 import { getLandingPageSettings } from "@/lib/actions/landing";
+import {
+  getCachedSiteContent,
+  getCachedVisiblePartners,
+} from "@/lib/server/site-content-cache";
+import { PartnersShowcase } from "@/components/public/partners-showcase";
 import { WelcomeOnboardingBanner } from "@/components/onboarding/welcome-banner";
 import { prisma } from "@/lib/prisma";
 
@@ -67,8 +72,13 @@ const getCachedFeaturedTeams = unstable_cache(
 );
 
 export default async function LandingPage() {
-  const settingsRes = await getLandingPageSettings();
+  const [settingsRes, siteContent, partners] = await Promise.all([
+    getLandingPageSettings(),
+    getCachedSiteContent(),
+    getCachedVisiblePartners(),
+  ]);
   const settings = settingsRes.data;
+  const landing = siteContent.landing;
 
   // Fetch cached verified teams (or latest active teams as fallback)
   let displayTeams: any[] = [];
@@ -90,57 +100,50 @@ export default async function LandingPage() {
       <Hero
         customShortcutUrl={settings.customShortcutUrl || "https://pmthiq.online"}
         customShortcutText={settings.customShortcutText || "فريق بروميثيوس التطوعي"}
+        heroBadge={landing.heroBadge}
+        heroTitle={landing.heroTitle}
+        heroSubtitle={landing.heroSubtitle}
       />
 
       {/* ------------------------------------------------------------------ */}
       {/* ABOUT PLATFORM SECTION */}
       {/* ------------------------------------------------------------------ */}
-      <section className="py-20 bg-white border-b border-slate-200">
+      <section dir="rtl" className="py-20 bg-white border-b border-slate-200">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="text-center max-w-3xl mx-auto space-y-4">
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-brand-orange bg-orange-50 px-3 py-1 rounded-full border border-orange-200">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0D9488] bg-[#F0FDFA] px-3 py-1 rounded-full border border-[#CCFBF1]">
               <ShieldCheck className="h-3.5 w-3.5" />
-              <span>Trust & Accountability Engine</span>
+              <span>{landing.aboutBadge}</span>
             </div>
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-brand-navy">
-              Why Organizations & Volunteers Rely on Voluntheus
+            <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#0F172A]">
+              {landing.aboutHeading}
             </h2>
-            <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              {settings.aboutPlatformText}
+            <p className="text-sm sm:text-base text-[#475569] leading-relaxed">
+              {landing.aboutText || settings.aboutPlatformText}
             </p>
           </div>
 
           {/* Pillars Grid */}
           <div className="mt-14 grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="p-8 rounded-2xl bg-brand-bg border border-slate-200 space-y-4 hover:border-brand-navy/30 transition-all">
-              <div className="h-12 w-12 rounded-xl bg-brand-navy text-white flex items-center justify-center shadow-md">
-                <Clock className="h-6 w-6 text-brand-orange" />
-              </div>
-              <h3 className="text-lg font-bold text-brand-navy">Multi-Tier Approvals</h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Volunteers log tasks with detailed deliverables, notes, and proof links. Team admins audit and formally approve verified hours before certification.
-              </p>
-            </div>
-
-            <div className="p-8 rounded-2xl bg-brand-bg border border-slate-200 space-y-4 hover:border-brand-navy/30 transition-all">
-              <div className="h-12 w-12 rounded-xl bg-brand-orange text-white flex items-center justify-center shadow-md">
-                <ShieldCheck className="h-6 w-6 text-white" />
-              </div>
-              <h3 className="text-lg font-bold text-brand-navy">Dispute Resolution Protocol</h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Volunteers can dispute uncredited or modified hours with formal claims. Coordinators review contextual notes and task discussions to reach fair resolutions.
-              </p>
-            </div>
-
-            <div className="p-8 rounded-2xl bg-brand-bg border border-slate-200 space-y-4 hover:border-brand-navy/30 transition-all">
-              <div className="h-12 w-12 rounded-xl bg-brand-navy-dark text-white flex items-center justify-center shadow-md">
-                <Award className="h-6 w-6 text-brand-amber" />
-              </div>
-              <h3 className="text-lg font-bold text-brand-navy">Shareable Public Portfolios</h3>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Volunteers control public visibility and get a verifiable web portfolio showcasing approved deliverables, verified hours, and endorsed skills.
-              </p>
-            </div>
+            {landing.pillars.map((pillar, idx) => {
+              const Icon = idx === 0 ? Clock : idx === 1 ? ShieldCheck : Award;
+              return (
+                <div
+                  key={`${pillar.title}-${idx}`}
+                  className="p-8 rounded-2xl bg-[#F8FAFC] border border-[#E2E8F0] space-y-4 hover:border-[#0D9488]/40 transition-all"
+                >
+                  <div className="h-12 w-12 rounded-xl bg-[#F0FDFA] border border-[#CCFBF1] text-[#0D9488] flex items-center justify-center">
+                    <Icon className="h-6 w-6" />
+                  </div>
+                  <h3 className="text-lg font-bold text-[#0F172A]">
+                    {pillar.title}
+                  </h3>
+                  <p className="text-xs text-[#475569] leading-relaxed">
+                    {pillar.description}
+                  </p>
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -342,29 +345,36 @@ export default async function LandingPage() {
       </section>
 
       {/* ------------------------------------------------------------------ */}
+      {/* DYNAMIC PARTNERS & SPONSORS (Auto-hides when 0 visible partners)   */}
+      {/* ------------------------------------------------------------------ */}
+      <PartnersShowcase partners={partners} />
+
+      {/* ------------------------------------------------------------------ */}
       {/* FINAL CALL TO ACTION */}
       {/* ------------------------------------------------------------------ */}
-      <section className="py-20 bg-brand-navy text-white text-center">
+      <section dir="rtl" className="py-20 bg-white text-[#0F172A] text-center border-t border-[#E2E8F0]">
         <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 space-y-6">
-          <h2 className="text-3xl sm:text-4xl font-black tracking-tight">
-            Ready to Verify Your Civic Impact?
+          <h2 className="text-3xl sm:text-4xl font-bold tracking-tight">
+            {landing.ctaTitle}
           </h2>
-          <p className="text-sm sm:text-base text-slate-300 max-w-2xl mx-auto leading-relaxed">
-            Whether you run a non-profit volunteer squad or want to build an undeniable public record of your voluntary service, Voluntheus is free and open to explore.
+          <p className="text-sm sm:text-base text-[#475569] max-w-2xl mx-auto leading-relaxed">
+            {landing.ctaSubtitle}
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
             <Link
               href="/register"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-xl bg-brand-orange text-white text-sm font-bold hover:bg-brand-orange-hover shadow-lg transition-all hover:scale-105 active:scale-95"
+              prefetch={false}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-8 py-3.5 rounded-xl bg-[#0D9488] text-white text-sm font-bold hover:bg-[#0F766E] shadow-xs transition-colors"
             >
-              <span>Get Started Now</span>
-              <ArrowRight className="h-4 w-4" />
+              <span>{landing.ctaPrimaryText}</span>
+              <ArrowRight className="h-4 w-4 rotate-180" />
             </Link>
             <Link
               href="/login"
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl border border-slate-600 text-white text-sm font-semibold hover:bg-brand-navy-light transition-all"
+              prefetch={false}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A] text-sm font-semibold hover:bg-slate-100 transition-colors"
             >
-              <span>Sign In to Account</span>
+              <span>{landing.ctaSecondaryText}</span>
             </Link>
           </div>
         </div>

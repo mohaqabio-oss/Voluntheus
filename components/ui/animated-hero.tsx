@@ -16,11 +16,17 @@ import {
 interface HeroProps {
   customShortcutUrl?: string;
   customShortcutText?: string;
+  heroBadge?: string;
+  heroTitle?: string;
+  heroSubtitle?: string;
 }
 
 export function Hero({
   customShortcutUrl = "https://pmthiq.online",
   customShortcutText = "فريق بروميثيوس التطوعي",
+  heroBadge = "منظومة توثيق الأثر والخدمة المجتمعية",
+  heroTitle = "مع فولنثيوس",
+  heroSubtitle = "نظّم، طوّر، ووثّق",
 }: HeroProps) {
   const words = ["أنجز", "تطوع", "بادر", "شارك", "أبدع"];
   const [index, setIndex] = useState(0);
@@ -56,7 +62,7 @@ export function Hero({
           className="inline-flex items-center gap-2 rounded-full border border-orange-500/30 bg-orange-500/10 px-4 py-1.5 text-xs font-semibold text-orange-400 shadow-inner backdrop-blur-md"
         >
           <Sparkles className="h-3.5 w-3.5 text-orange-400" />
-          <span>منظومة توثيق الأثر والخدمة المجتمعية</span>
+          <span>{heroBadge}</span>
           <span className="h-1.5 w-1.5 rounded-full bg-orange-500" />
           <span className="text-slate-300 font-medium">سحابية ومفتوحة للجميع</span>
         </motion.div>
@@ -70,7 +76,7 @@ export function Hero({
             transition={{ duration: 0.5, delay: 0.1 }}
             className="text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-slate-100"
           >
-            مع فولينثيوس
+            {heroTitle}
           </motion.h2>
 
           {/* Animated Rotating Word Container */}
@@ -96,7 +102,7 @@ export function Hero({
             transition={{ duration: 0.5, delay: 0.2 }}
             className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-slate-300"
           >
-            نظم + طور + وثق
+            {heroSubtitle}
           </motion.p>
         </div>
 

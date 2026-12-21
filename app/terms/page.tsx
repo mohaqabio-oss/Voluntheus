@@ -1,6 +1,7 @@
 import React from "react";
 import type { Metadata } from "next";
 import { getMasterAdminSettings } from "@/lib/actions/settings";
+import { getCachedSiteContent } from "@/lib/server/site-content-cache";
 import { PublicHeader } from "@/components/layout/public-header";
 import { PublicFooter } from "@/components/layout/public-footer";
 
@@ -10,7 +11,10 @@ export const metadata: Metadata = {
 };
 
 export default async function TermsPage() {
-  const res = await getMasterAdminSettings();
+  const [res, siteContent] = await Promise.all([
+    getMasterAdminSettings(),
+    getCachedSiteContent(),
+  ]);
   const settings = res.data;
 
   const defaultContent = `
@@ -51,7 +55,7 @@ Any hour disputes raised by volunteers or administrators are handled directly wi
         </div>
       </main>
 
-      <PublicFooter />
+      <PublicFooter footer={siteContent.footer} />
     </div>
   );
 }

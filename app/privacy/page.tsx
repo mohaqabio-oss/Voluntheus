@@ -1,6 +1,7 @@
 import React from "react";
 import type { Metadata } from "next";
 import { getMasterAdminSettings } from "@/lib/actions/settings";
+import { getCachedSiteContent } from "@/lib/server/site-content-cache";
 import { PublicHeader } from "@/components/layout/public-header";
 import { PublicFooter } from "@/components/layout/public-footer";
 
@@ -10,7 +11,10 @@ export const metadata: Metadata = {
 };
 
 export default async function PrivacyPage() {
-  const res = await getMasterAdminSettings();
+  const [res, siteContent] = await Promise.all([
+    getMasterAdminSettings(),
+    getCachedSiteContent(),
+  ]);
   const settings = res.data;
 
   const defaultContent = `
@@ -54,7 +58,7 @@ All verified hours and digital certificates are cryptographically stamped with S
         </div>
       </main>
 
-      <PublicFooter />
+      <PublicFooter footer={siteContent.footer} />
     </div>
   );
 }

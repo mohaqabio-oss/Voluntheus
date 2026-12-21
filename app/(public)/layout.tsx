@@ -2,6 +2,7 @@ import React from "react";
 import { TopNavbar } from "@/components/layout/top-navbar";
 import { PublicFooter } from "@/components/layout/public-footer";
 import { getLandingPageSettings } from "@/lib/actions/landing";
+import { getCachedSiteContent } from "@/lib/server/site-content-cache";
 
 export const revalidate = 300;
 
@@ -10,7 +11,10 @@ export default async function PublicLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const settingsRes = await getLandingPageSettings();
+  const [settingsRes, siteContent] = await Promise.all([
+    getLandingPageSettings(),
+    getCachedSiteContent(),
+  ]);
   const settings = settingsRes.data;
 
   return (
@@ -20,7 +24,7 @@ export default async function PublicLayout({
         customShortcutText={settings.customShortcutText || ""}
       />
       <main className="flex-1">{children}</main>
-      <PublicFooter />
+      <PublicFooter footer={siteContent.footer} />
     </div>
   );
 }

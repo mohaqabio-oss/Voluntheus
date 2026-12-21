@@ -1,7 +1,21 @@
 import type { Metadata } from "next";
+import localFont from "next/font/local";
 import "./globals.css";
 import { SessionProvider } from "@/components/providers/session-provider";
 import { LanguageProvider } from "@/contexts/language-context";
+
+const adirFont = localFont({
+  src: [
+    {
+      path: "./fonts/29LTAdir-Regular.woff2",
+      weight: "400",
+      style: "normal",
+    },
+  ],
+  variable: "--font-adir",
+  display: "swap",
+  fallback: ["system-ui", "sans-serif"],
+});
 
 export const metadata: Metadata = {
   title: "فولنثيوس | منصة إدارة الفرق وتوزيع المهام وتوثيق الأثر",
@@ -15,16 +29,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="ar" dir="rtl">
-      <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&display=swap"
-          rel="stylesheet"
-        />
-      </head>
-      <body className="min-h-screen bg-[#F8FAFC] font-arabic text-[#0F172A] antialiased selection:bg-[#0D9488] selection:text-white">
+    <html lang="ar" dir="rtl" className={adirFont.variable}>
+      <body className="min-h-screen bg-[#F8FAFC] font-sans text-[#0F172A] antialiased selection:bg-[#0D9488] selection:text-white">
         <SessionProvider>
           <LanguageProvider>{children}</LanguageProvider>
         </SessionProvider>

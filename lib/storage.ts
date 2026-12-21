@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { mkdir, writeFile } from "fs/promises";
 import path from "path";
 
-export type UploadFolder = "avatars" | "logos" | "signatures";
+export type UploadFolder = "avatars" | "logos" | "signatures" | "partners";
 
 export interface StorageUploadResult {
   url: string;
