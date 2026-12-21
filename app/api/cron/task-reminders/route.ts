@@ -1,8 +1,10 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { sendTelegramNotification } from "@/lib/telegram";
+import { sendTelegramNotification, runInChunks } from "@/lib/telegram";
 import { TaskStatus } from "@prisma/client";
+
+export const maxDuration = 60;
 
 function verifyCronAuthorization(req: NextRequest): boolean {
   const cronSecret = process.env.CRON_SECRET;
@@ -37,43 +39,49 @@ async function handleTaskReminders(req: NextRequest) {
       return NextResponse.json({ success: false, error: "غير مصرح بالوصول." }, { status: 401 });
     }
 
+    const now = new Date();
+    const twelveHoursFromNow = new Date(now.getTime() + 12 * 60 * 60 * 1000);
+    const twentyFourHoursAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
     const tasks = await prisma.task.findMany({
       where: {
         status: {
           in: [TaskStatus.ASSIGNED, TaskStatus.IN_PROGRESS],
         },
         deadline: {
-          not: null,
+          gte: twentyFourHoursAgo,
+          lte: twelveHoursFromNow,
         },
         reminder6hSent: false,
       },
-      include: {
+      select: {
+        id: true,
+        title: true,
+        deadline: true,
+        reminder12hSent: true,
+        reminder6hSent: true,
         assignedTo: {
           select: {
-            id: true,
-            name: true,
-            email: true,
             telegramChatId: true,
             telegramNotificationsEnabled: true,
           },
         },
         parentInitiative: {
           select: {
-            title: true,
             team: {
               select: { name: true },
             },
           },
         },
       },
+      take: 200,
     });
 
-    const now = new Date();
     let reminders12hCount = 0;
     let reminders6hCount = 0;
 
-    for (const task of tasks) {
-      if (!task.deadline) continue;
+    await runInChunks(tasks, 5, async (task) => {
+      if (!task.deadline) return;
 
       const deadlineDate = new Date(task.deadline);
       const diffMs = deadlineDate.getTime() - now.getTime();
@@ -90,48 +98,45 @@ async function handleTaskReminders(req: NextRequest) {
 
       // Condition 1: 12-Hour Friendly Reminder (<= 12h AND > 6h)
       if (hoursRemaining <= 12 && hoursRemaining > 6 && !task.reminder12hSent) {
-        const messageText =
-          `⏰ *[تذكير بموعد التسليم - 12 ساعة]*\n\n` +
-          `تذكير: تبقى أقل من 12 ساعة على تسليم المهمة *[${task.title}]*.\n\n` +
-          `🏛 الفريق: *${teamName}*\n` +
-          `⏳ الموعد النهائي: ${formattedDeadline}\n\n` +
-          `يرجى المبادرة بإنجاز مخرجاتك وتسليم العمل عبر منصة فولنثيوس.`;
-
-        if (assigneeChatId && notificationsEnabled) {
-          await sendTelegramNotification(assigneeChatId, messageText);
-        }
-
-        await prisma.task.update({
-          where: { id: task.id },
+        const lock = await prisma.task.updateMany({
+          where: { id: task.id, reminder12hSent: false },
           data: { reminder12hSent: true },
         });
+        if (lock.count === 0) return;
+
+        if (assigneeChatId && notificationsEnabled) {
+          const messageText =
+            `⏰ *[تذكير بموعد التسليم - 12 ساعة]*\n\n` +
+            `تذكير: تبقى أقل من 12 ساعة على تسليم المهمة *[${task.title}]*.\n\n` +
+            `🏛 الفريق: *${teamName}*\n` +
+            `⏳ الموعد النهائي: ${formattedDeadline}\n\n` +
+            `يرجى المبادرة بإنجاز مخرجاتك وتسليم العمل عبر منصة فولنثيوس.`;
+          await sendTelegramNotification(assigneeChatId, messageText);
+        }
 
         reminders12hCount++;
       }
       // Condition 2: 6-Hour Urgent Reminder (<= 6h AND not yet sent)
       else if (hoursRemaining <= 6 && !task.reminder6hSent) {
-        const messageText =
-          `🚨 *[تنبيه عاجل بموعد التسليم - 6 ساعات]*\n\n` +
-          `عاجل: تبقى أقل من 6 ساعات على انتهاء وقت المهمة *[${task.title}]*! يرجى التسليم بأقرب وقت.\n\n` +
-          `🏛 الفريق: *${teamName}*\n` +
-          `⏳ الموعد النهائي: ${formattedDeadline}\n\n` +
-          `إذا استغرقت المهمة وقتاً إضافياً، يمكنك تفعيل خيار الاعتراض على الساعات عند تسليم العمل للمشرف.`;
+        const lock = await prisma.task.updateMany({
+          where: { id: task.id, reminder6hSent: false },
+          data: { reminder6hSent: true, reminder12hSent: true },
+        });
+        if (lock.count === 0) return;
 
         if (assigneeChatId && notificationsEnabled) {
+          const messageText =
+            `🚨 *[تنبيه عاجل بموعد التسليم - 6 ساعات]*\n\n` +
+            `عاجل: تبقى أقل من 6 ساعات على انتهاء وقت المهمة *[${task.title}]*! يرجى التسليم بأقرب وقت.\n\n` +
+            `🏛 الفريق: *${teamName}*\n` +
+            `⏳ الموعد النهائي: ${formattedDeadline}\n\n` +
+            `إذا استغرقت المهمة وقتاً إضافياً، يمكنك تفعيل خيار الاعتراض على الساعات عند تسليم العمل للمشرف.`;
           await sendTelegramNotification(assigneeChatId, messageText);
         }
 
-        await prisma.task.update({
-          where: { id: task.id },
-          data: {
-            reminder6hSent: true,
-            reminder12hSent: true,
-          },
-        });
-
         reminders6hCount++;
       }
-    }
+    });
 
     return NextResponse.json({
       success: true,

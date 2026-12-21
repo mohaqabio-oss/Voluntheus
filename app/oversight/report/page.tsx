@@ -5,6 +5,8 @@ import { CheckCircle2, Landmark, ShieldCheck } from "lucide-react";
 import { getOversightMonthlyReportData } from "@/lib/actions/oversight";
 import { OfficialReportControls } from "@/components/oversight/official-report-controls";
 
+export const maxDuration = 60;
+
 export const metadata: Metadata = {
   title: "التقرير الشهري الرسمي | بوابة الجهات الرقابية",
   description:
@@ -243,6 +245,13 @@ export default async function OversightMonthlyReportPage({
           <h2 className="text-sm font-bold text-[#0F172A] border-b border-[#E2E8F0] pb-2">
             المشاريع والورش والمخرجات المنجزة ({report.completedItems.length})
           </h2>
+          {(report.completedItemsTotalCount ?? report.completedItems.length) >
+            report.completedItems.length && (
+            <p className="text-[11px] font-medium text-[#475569]">
+              يتم عرض أحدث {report.completedItems.length} مخرجاً من أصل{" "}
+              {report.completedItemsTotalCount} للحفاظ على سرعة التحميل والطباعة.
+            </p>
+          )}
 
           {report.completedItems.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8FAFC] p-6 text-center text-xs text-[#64748B]">

@@ -427,6 +427,8 @@ model Task {
 
   @@index([teamId, status, deadline])
   @@index([teamId, status, completedAt])
+  @@index([teamId, createdAt])
+  @@index([status, reminder6hSent, deadline])
   @@index([assignedToId, status])
   @@index([departmentId, status])
   @@index([initiativeId], map: "tasks_initiative_id_fkey")
@@ -482,7 +484,11 @@ model TaskSubmission {
   updatedAt DateTime @updatedAt @map("updated_at")
 
   @@index([taskId], map: "task_submissions_task_id_fkey")
+  @@index([taskId, status])
+  @@index([taskId, status, reviewedAt])
   @@index([volunteerId], map: "task_submissions_volunteer_id_fkey")
+  @@index([volunteerId, createdAt])
+  @@index([volunteerId, status])
   @@index([reviewedById], map: "task_submissions_reviewed_by_id_fkey")
   @@index([disputedById], map: "task_submissions_disputed_by_id_fkey")
   @@index([status])

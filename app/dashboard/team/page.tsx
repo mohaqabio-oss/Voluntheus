@@ -24,7 +24,7 @@ async function TeamWorkspaceLoader() {
   }
 
   if (!hasTeamAccess || !context) {
-    redirect("/onboarding");
+    redirect("/explore/teams");
   }
 
   const isAdmin =

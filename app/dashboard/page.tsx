@@ -17,7 +17,7 @@ async function DashboardCommandCenterLoader() {
   }
 
   if (!hasTeamAccess || !context) {
-    redirect("/onboarding");
+    redirect("/dashboard/my-applications");
   }
 
   const { role, user, activeTeam } = context;

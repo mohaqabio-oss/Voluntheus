@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { getServerSession } from "next-auth";
 import type { Session } from "next-auth";
 import { GlobalRole, TeamRole } from "@prisma/client";
@@ -98,6 +99,14 @@ export async function requireTeamMember(teamId?: string): Promise<TeamMembership
 
   if (!dbUser) {
     throw new AuthGuardError("حساب المستخدم غير موجود.", "UNAUTHORIZED", 401);
+  }
+
+  if (dbUser.globalRole === GlobalRole.OFFICIAL_SUPERVISOR) {
+    throw new AuthGuardError(
+      "حسابات المشرفين الرسميين مخصصة للرقابة والقراءة فقط ولا يمكنها تعديل أو إدارة بيانات الفرق.",
+      "FORBIDDEN",
+      403
+    );
   }
 
   const isMasterAdmin = dbUser.globalRole === GlobalRole.MASTER_ADMIN;
@@ -312,7 +321,7 @@ export interface OversightSupervisorContext extends SessionContext {
  * Ensures the authenticated user is a verified OFFICIAL_SUPERVISOR linked to an
  * OversightEntity (or a MASTER_ADMIN). Strictly read-only portal context.
  */
-export async function requireOversightSupervisor(
+export const requireOversightSupervisor = cache(async function requireOversightSupervisor(
   requestedEntityId?: string
 ): Promise<OversightSupervisorContext> {
   const auth = await requireSession();
@@ -409,4 +418,4 @@ export async function requireOversightSupervisor(
     "FORBIDDEN",
     403
   );
-}
+});

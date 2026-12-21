@@ -8,6 +8,7 @@ import { TeamActionButtons } from "@/components/collaboration/team-action-button
 interface TeamHubActionsProps {
   targetTeam: {
     id: string;
+    slug: string;
     name: string;
     logoUrl?: string | null;
   };

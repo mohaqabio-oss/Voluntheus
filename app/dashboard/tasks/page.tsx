@@ -35,7 +35,7 @@ async function TasksWorkspaceLoader({
   }
 
   if (!hasTeamAccess || !context) {
-    redirect("/onboarding");
+    redirect("/explore/teams");
   }
 
   const { role, user, activeTeam } = context;
@@ -43,25 +43,25 @@ async function TasksWorkspaceLoader({
   const teamId = activeTeam?.id;
   const nowIso = new Date().toISOString();
 
-  const [
-    tasksRes,
-    openTasksRes,
-    calendarRes,
-    workloadRes,
-    initiativesRes,
-    departmentsRes,
-  ] = await Promise.all([
+  // Batch queries into pairs to stay safely under Hostinger MySQL connection_limit=5
+  const [tasksRes, openTasksRes] = await Promise.all([
     getTasks({ teamId, take: 80 }),
     getOpenShiftTasks({ teamId }),
+  ]);
+
+  const [calendarRes, departmentsRes] = await Promise.all([
     getCalendarTasks({ monthDate: nowIso, teamId }),
+    teamId
+      ? getTeamDepartments(teamId)
+      : Promise.resolve({ success: true, data: [] as any[] }),
+  ]);
+
+  const [workloadRes, initiativesRes] = await Promise.all([
     isAdmin && teamId
       ? getTeamWorkload(teamId)
       : Promise.resolve({ success: true, data: [] as any[] }),
     isAdmin && teamId
       ? getInitiatives(teamId)
-      : Promise.resolve({ success: true, data: [] as any[] }),
-    teamId
-      ? getTeamDepartments(teamId)
       : Promise.resolve({ success: true, data: [] as any[] }),
   ]);
 

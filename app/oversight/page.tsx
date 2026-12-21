@@ -3,6 +3,8 @@ import type { Metadata } from "next";
 import { getOversightDashboardData } from "@/lib/actions/oversight";
 import { OversightDashboardClient } from "@/components/oversight/oversight-dashboard-client";
 
+export const maxDuration = 60;
+
 export const metadata: Metadata = {
   title: "بوابة الجهات الرقابية الرسمية | فولنثيوس",
   description:

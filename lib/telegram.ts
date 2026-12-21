@@ -29,10 +29,25 @@ interface DispatchParams {
   };
 }
 
+export async function runInChunks<T, R>(
+  items: T[],
+  chunkSize: number,
+  worker: (item: T) => Promise<R>
+): Promise<PromiseSettledResult<R>[]> {
+  const safeChunkSize = Math.max(1, chunkSize);
+  const results: PromiseSettledResult<R>[] = [];
+  for (let i = 0; i < items.length; i += safeChunkSize) {
+    const chunk = items.slice(i, i + safeChunkSize);
+    const chunkResults = await Promise.allSettled(chunk.map(worker));
+    results.push(...chunkResults);
+  }
+  return results;
+}
+
 export async function sendTelegramApi(endpoint: string, body: any): Promise<any> {
   const botToken = process.env.TELEGRAM_BOT_TOKEN;
   if (!botToken || botToken === "your_telegram_bot_token_here") {
-    console.log(`[Telegram API Disabled/Missing Token] Endpoint: ${endpoint}`, body);
+    console.log(`[Telegram API Disabled/Missing Token] Endpoint: ${endpoint}`);
     return { ok: true, simulated: true };
   }
 
@@ -41,6 +56,7 @@ export async function sendTelegramApi(endpoint: string, body: any): Promise<any>
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8_000),
     });
 
     const data = await res.json();
@@ -89,18 +105,33 @@ export async function sendFormalTelegramMessageToTeamAdmins(teamId: string, text
       where: {
         teamId,
         role: { in: ["TEAM_OWNER", "TEAM_ADMIN"] },
+        user: {
+          telegramChatId: { not: null },
+          telegramNotificationsEnabled: true,
+        },
       },
       select: {
-        userId: true,
+        user: {
+          select: {
+            telegramChatId: true,
+          },
+        },
       },
     });
 
-    const results = [];
-    for (const admin of admins) {
-      const res = await sendFormalTelegramMessageToUser(admin.userId, text);
-      results.push(res);
-    }
-    return { success: true, dispatchedCount: results.filter((r) => r.dispatched).length };
+    const chatIds = admins
+      .map((a) => a.user.telegramChatId)
+      .filter((id): id is string => Boolean(id));
+
+    const results = await runInChunks(chatIds, 5, (chatId) =>
+      sendTelegramNotification(chatId, `*[إشعار رسمي]*\n\n${text}`)
+    );
+
+    const dispatchedCount = results.filter(
+      (r) => r.status === "fulfilled" && r.value.success
+    ).length;
+
+    return { success: true, dispatchedCount };
   } catch (err) {
     console.error("[sendFormalTelegramMessageToTeamAdmins Error]:", err);
     return { success: false, error: err };
@@ -273,11 +304,12 @@ export async function broadcastOpenShiftTask({
           telegramNotificationsEnabled: true,
         },
       },
-      include: {
+      select: {
         user: {
-          select: { id: true, telegramChatId: true, name: true },
+          select: { telegramChatId: true },
         },
       },
+      take: 200,
     });
 
     const broadcastText =
@@ -299,13 +331,17 @@ export async function broadcastOpenShiftTask({
       ],
     };
 
-    let count = 0;
-    for (const member of teamMembers) {
-      if (member.user.telegramChatId) {
-        await sendTelegramNotification(member.user.telegramChatId, broadcastText, replyMarkup);
-        count++;
-      }
-    }
+    const recipients = teamMembers
+      .map((m) => m.user.telegramChatId)
+      .filter((id): id is string => Boolean(id));
+
+    const results = await runInChunks(recipients, 5, (chatId) =>
+      sendTelegramNotification(chatId, broadcastText, replyMarkup)
+    );
+
+    const count = results.filter(
+      (r) => r.status === "fulfilled" && r.value.success
+    ).length;
 
     return { totalNotified: count };
   } catch (err) {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { signIn } from "next-auth/react";
@@ -28,6 +28,28 @@ import { GoogleSignInButton } from "@/components/auth/google-signin-button";
 
 type RegistrationChoice = "volunteer_team" | "academic_team" | "individual";
 
+const ARABIC_TO_LATIN: Record<string, string> = {
+  ا: "a", أ: "a", إ: "i", آ: "a", ى: "a", ء: "", ئ: "y", ؤ: "w",
+  ب: "b", ت: "t", ة: "a", ث: "th", ج: "j", ح: "h", خ: "kh",
+  د: "d", ذ: "dh", ر: "r", ز: "z", س: "s", ش: "sh", ص: "s",
+  ض: "d", ط: "t", ظ: "z", ع: "a", غ: "gh", ف: "f", ق: "q",
+  ك: "k", ل: "l", م: "m", ن: "n", ه: "h", و: "w", ي: "y",
+};
+
+function generateArabicSafeSlug(rawName: string, fallbackSuffix: string): string {
+  const transliterated = rawName
+    .toLowerCase()
+    .trim()
+    .split("")
+    .map((ch) => (ch in ARABIC_TO_LATIN ? ARABIC_TO_LATIN[ch] : ch))
+    .join("");
+  const cleaned = transliterated
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return cleaned.length >= 3 ? cleaned : `team-${fallbackSuffix}`;
+}
+
 export default function RegisterPage() {
   const router = useRouter();
   const [mounted, setMounted] = useState(false);
@@ -35,6 +57,9 @@ export default function RegisterPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const slugFallbackRef = useRef<string>(
+    Math.random().toString(36).slice(2, 8).padEnd(6, "0")
+  );
 
   useEffect(() => {
     setMounted(true);
@@ -84,12 +109,11 @@ export default function RegisterPage() {
 
   const handleTeamNameChange = (name: string) => {
     setTTeamName(name);
-    const generated = name
-      .toLowerCase()
-      .trim()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "");
-    setTTeamSlug(generated);
+    if (!name.trim()) {
+      setTTeamSlug("");
+      return;
+    }
+    setTTeamSlug(generateArabicSafeSlug(name, slugFallbackRef.current));
   };
 
   const handleIndividualSubmit = async (e: React.FormEvent) => {
@@ -192,9 +216,14 @@ export default function RegisterPage() {
       const targetEmail = tEmail.trim().toLowerCase();
       const targetPassword = tPassword;
 
+      const safeSlug = generateArabicSafeSlug(
+        tTeamSlug.trim() || tTeamName.trim(),
+        slugFallbackRef.current
+      );
+
       const res = await registerTeam({
         teamName: tTeamName.trim(),
-        teamSlug: tTeamSlug || tTeamName,
+        teamSlug: safeSlug,
         leaderName: tLeaderName.trim(),
         email: targetEmail,
         password: targetPassword,
@@ -229,7 +258,7 @@ export default function RegisterPage() {
               console.warn("Post-signup team logo upload skipped:", uploadErr);
             }
           }
-          window.location.href = "/";
+          window.location.href = "/dashboard";
           return;
         } else {
           window.location.href = "/login?registered=true";

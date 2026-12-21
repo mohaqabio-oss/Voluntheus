@@ -1,8 +1,10 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { sendTelegramNotification } from "@/lib/telegram";
+import { sendTelegramNotification, runInChunks } from "@/lib/telegram";
 import { TaskStatus } from "@prisma/client";
+
+export const maxDuration = 60;
 
 const DAY_NAMES_AR = [
   "الأحد",
@@ -57,6 +59,7 @@ async function handleWeeklyDigest(req: NextRequest) {
         name: true,
         telegramChatId: true,
       },
+      take: 500,
     });
 
     if (volunteers.length === 0) {
@@ -70,11 +73,13 @@ async function handleWeeklyDigest(req: NextRequest) {
     const now = new Date();
     const nextWeek = new Date();
     nextWeek.setDate(now.getDate() + 7);
+    const appUrl = process.env.NEXTAUTH_URL || "https://voluntheus.pmthiq.online";
+    const calendarUrl = `${appUrl.replace(/\/$/, "")}/dashboard/tasks?tab=calendar`;
 
     let dispatchedCount = 0;
 
-    for (const volunteer of volunteers) {
-      if (!volunteer.telegramChatId) continue;
+    await runInChunks(volunteers, 5, async (volunteer) => {
+      if (!volunteer.telegramChatId) return;
 
       const routineTasks = await prisma.task.findMany({
         where: {
@@ -82,12 +87,18 @@ async function handleWeeklyDigest(req: NextRequest) {
           isWeeklyRoutine: true,
           status: { notIn: [TaskStatus.COMPLETED, TaskStatus.CANCELLED] },
         },
-        include: {
+        select: {
+          title: true,
+          dayOfWeek: true,
+          estimatedHours: true,
           parentInitiative: {
-            include: { team: { select: { name: true } } },
+            select: {
+              team: { select: { name: true } },
+            },
           },
         },
         orderBy: { dayOfWeek: "asc" },
+        take: 25,
       });
 
       const upcomingTasks = await prisma.task.findMany({
@@ -99,16 +110,17 @@ async function handleWeeklyDigest(req: NextRequest) {
           },
           deadline: { gte: now, lte: nextWeek },
         },
-        include: {
-          parentInitiative: {
-            include: { team: { select: { name: true } } },
-          },
+        select: {
+          title: true,
+          deadline: true,
+          estimatedHours: true,
         },
         orderBy: { deadline: "asc" },
+        take: 25,
       });
 
       if (routineTasks.length === 0 && upcomingTasks.length === 0) {
-        continue;
+        return;
       }
 
       let message =
@@ -144,8 +156,6 @@ async function handleWeeklyDigest(req: NextRequest) {
         message += `\n`;
       }
 
-      const appUrl = process.env.NEXTAUTH_URL || "https://voluntheus.pmthiq.online";
-      const calendarUrl = `${appUrl.replace(/\/$/, "")}/dashboard/calendar`;
       message += `🚀 _إدارة جدولك عبر فولنثيوس:_ \n${calendarUrl}`;
 
       const result = await sendTelegramNotification(volunteer.telegramChatId, message, {
@@ -162,7 +172,7 @@ async function handleWeeklyDigest(req: NextRequest) {
       if (result.success) {
         dispatchedCount++;
       }
-    }
+    });
 
     return NextResponse.json({
       ok: true,

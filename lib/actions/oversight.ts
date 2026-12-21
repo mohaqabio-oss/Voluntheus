@@ -553,54 +553,83 @@ export async function getOversightDashboardData(
 
     const teamIds = teams.map((t) => t.id);
 
-    const completedTasks =
+    const [allTimeGroups, currentMonthTasks] =
       teamIds.length > 0
-        ? await prisma.task.findMany({
-            where: {
-              status: TaskStatus.COMPLETED,
-              OR: [
-                { teamId: { in: teamIds } },
-                { parentInitiative: { teamId: { in: teamIds } } },
-              ],
-            },
-            select: {
-              id: true,
-              teamId: true,
-              assignedToId: true,
-              estimatedHours: true,
-              actualHoursSpent: true,
-              deadline: true,
-              completedAt: true,
-              updatedAt: true,
-              parentInitiative: { select: { teamId: true } },
-              submissions: {
-                where: { status: SubmissionStatus.APPROVED },
-                select: {
-                  approvedHours: true,
-                  submittedHours: true,
-                  createdAt: true,
-                },
-                orderBy: { reviewedAt: "desc" },
-                take: 1,
+        ? await Promise.all([
+            prisma.task.groupBy({
+              by: ["teamId"],
+              where: {
+                teamId: { in: teamIds },
+                status: TaskStatus.COMPLETED,
               },
-            },
-          })
-        : [];
+              _sum: {
+                actualHoursSpent: true,
+                estimatedHours: true,
+              },
+              _count: { _all: true },
+            }),
+            prisma.task.findMany({
+              where: {
+                teamId: { in: teamIds },
+                status: TaskStatus.COMPLETED,
+                completedAt: { gte: monthStart },
+              },
+              select: {
+                id: true,
+                teamId: true,
+                assignedToId: true,
+                estimatedHours: true,
+                actualHoursSpent: true,
+                deadline: true,
+                completedAt: true,
+                updatedAt: true,
+                submissions: {
+                  where: { status: SubmissionStatus.APPROVED },
+                  select: {
+                    approvedHours: true,
+                    submittedHours: true,
+                    createdAt: true,
+                  },
+                  orderBy: { reviewedAt: "desc" },
+                  take: 1,
+                },
+              },
+              take: 2000,
+            }),
+          ])
+        : [[], []];
+
+    const allTimeHoursByTeam = new Map<string, number>();
+    for (const g of allTimeGroups) {
+      if (!g.teamId) continue;
+      allTimeHoursByTeam.set(
+        g.teamId,
+        g._sum.actualHoursSpent ?? g._sum.estimatedHours ?? 0
+      );
+    }
+
+    const monthTasksByTeam = new Map<string, typeof currentMonthTasks>();
+    for (const task of currentMonthTasks) {
+      if (!task.teamId) continue;
+      const bucket = monthTasksByTeam.get(task.teamId);
+      if (bucket) {
+        bucket.push(task);
+      } else {
+        monthTasksByTeam.set(task.teamId, [task]);
+      }
+    }
 
     const teamRows: OversightTeamMetricRow[] = teams.map((team) => {
       const terms = getTerminology(team.teamType);
-      const teamTasks = completedTasks.filter(
-        (t) => (t.teamId || t.parentInitiative.teamId) === team.id
-      );
+      const teamMonthTasks = monthTasksByTeam.get(team.id) ?? [];
 
-      let totalHours = 0;
       let monthHours = 0;
       let monthCompletedCount = 0;
       let deadlineTasksCount = 0;
       let onTimeTasksCount = 0;
       const activeUserIdsThisMonth = new Set<string>();
 
-      for (const t of teamTasks) {
+      for (const t of teamMonthTasks) {
         const sub = t.submissions[0];
         const hours =
           sub?.approvedHours ??
@@ -609,14 +638,10 @@ export async function getOversightDashboardData(
           t.estimatedHours ??
           0;
         const doneAt = t.completedAt ?? t.updatedAt;
-        totalHours += hours;
-
-        if (doneAt >= monthStart) {
-          monthHours += hours;
-          monthCompletedCount += 1;
-          if (t.assignedToId) {
-            activeUserIdsThisMonth.add(t.assignedToId);
-          }
+        monthHours += hours;
+        monthCompletedCount += 1;
+        if (t.assignedToId) {
+          activeUserIdsThisMonth.add(t.assignedToId);
         }
 
         if (t.deadline) {
@@ -628,6 +653,7 @@ export async function getOversightDashboardData(
         }
       }
 
+      const totalHours = Math.max(allTimeHoursByTeam.get(team.id) ?? 0, monthHours);
       const projectsAndEventsCount =
         team._count.projects + team._count.initiatives;
 
@@ -649,7 +675,7 @@ export async function getOversightDashboardData(
         onTimeRatePercent:
           deadlineTasksCount > 0
             ? Math.round((onTimeTasksCount / deadlineTasksCount) * 100)
-            : teamTasks.length > 0
+            : teamMonthTasks.length > 0
             ? 100
             : null,
         isActiveThisMonth: monthCompletedCount > 0 || monthHours > 0,
@@ -745,6 +771,7 @@ export interface OversightReportPayload {
     projectsAndEventsCount: number;
     activeContributorsCount: number;
   }>;
+  completedItemsTotalCount?: number;
   completedItems: Array<{
     id: string;
     title: string;
@@ -884,105 +911,85 @@ export async function getOversightMonthlyReportData(params?: {
       };
     }
 
-    const [tasks, projects, initiatives, members, auditEntriesCount] =
-      await Promise.all([
-        prisma.task.findMany({
-          where: {
-            status: TaskStatus.COMPLETED,
-            OR: [
-              { teamId: { in: scopedTeamIds } },
-              { parentInitiative: { teamId: { in: scopedTeamIds } } },
-            ],
-            AND: [
-              {
-                OR: [
-                  { completedAt: { gte: periodStart, lt: periodEnd } },
-                  {
-                    completedAt: null,
-                    updatedAt: { gte: periodStart, lt: periodEnd },
-                  },
-                ],
-              },
-            ],
+    // Batch queries into small groups (<= 3) to respect Hostinger MySQL connection_limit=5
+    const [tasks, projects, initiatives] = await Promise.all([
+      prisma.task.findMany({
+        where: {
+          status: TaskStatus.COMPLETED,
+          teamId: { in: scopedTeamIds },
+          completedAt: { gte: periodStart, lt: periodEnd },
+        },
+        select: {
+          id: true,
+          teamId: true,
+          title: true,
+          assignedToId: true,
+          estimatedHours: true,
+          actualHoursSpent: true,
+          pointsAwarded: true,
+          deadline: true,
+          completedAt: true,
+          updatedAt: true,
+          assignedTo: {
+            select: { id: true, name: true },
           },
-          select: {
-            id: true,
-            teamId: true,
-            title: true,
-            assignedToId: true,
-            estimatedHours: true,
-            actualHoursSpent: true,
-            pointsAwarded: true,
-            deadline: true,
-            completedAt: true,
-            updatedAt: true,
-            assignedTo: {
-              select: { id: true, name: true },
+          parentInitiative: {
+            select: { id: true, title: true, teamId: true },
+          },
+          submissions: {
+            where: { status: SubmissionStatus.APPROVED },
+            select: {
+              approvedHours: true,
+              submittedHours: true,
+              createdAt: true,
             },
-            parentInitiative: {
-              select: { id: true, title: true, teamId: true },
-            },
-            submissions: {
-              where: { status: SubmissionStatus.APPROVED },
-              select: {
-                approvedHours: true,
-                submittedHours: true,
-                createdAt: true,
-              },
-              orderBy: { reviewedAt: "desc" },
-              take: 1,
-            },
+            orderBy: { reviewedAt: "desc" },
+            take: 1,
           },
-          orderBy: { updatedAt: "desc" },
-        }),
-        prisma.teamProject.findMany({
-          where: {
-            teamId: { in: scopedTeamIds },
-            createdAt: { gte: periodStart, lt: periodEnd },
-          },
-          select: {
-            id: true,
-            teamId: true,
-            title: true,
-            createdAt: true,
-          },
-          orderBy: { createdAt: "desc" },
-        }),
-        prisma.initiative.findMany({
-          where: {
-            teamId: { in: scopedTeamIds },
-            createdAt: { gte: periodStart, lt: periodEnd },
-          },
-          select: {
-            id: true,
-            teamId: true,
-            title: true,
-            status: true,
-            createdAt: true,
-          },
-          orderBy: { createdAt: "desc" },
-        }),
-        prisma.teamMember.findMany({
-          where: { teamId: { in: scopedTeamIds } },
-          select: {
-            teamId: true,
-            userId: true,
-            customTitle: true,
-          },
-        }),
-        prisma.auditLog.count({
-          where: {
-            teamId: { in: scopedTeamIds },
-            createdAt: { gte: periodStart, lt: periodEnd },
-          },
-        }),
-      ]);
+        },
+        orderBy: { completedAt: "desc" },
+        take: 500,
+      }),
+      prisma.teamProject.findMany({
+        where: {
+          teamId: { in: scopedTeamIds },
+          createdAt: { gte: periodStart, lt: periodEnd },
+        },
+        select: {
+          id: true,
+          teamId: true,
+          title: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+      }),
+      prisma.initiative.findMany({
+        where: {
+          teamId: { in: scopedTeamIds },
+          createdAt: { gte: periodStart, lt: periodEnd },
+        },
+        select: {
+          id: true,
+          teamId: true,
+          title: true,
+          status: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+      }),
+    ]);
+
+    const auditEntriesCount = await prisma.auditLog.count({
+      where: {
+        teamId: { in: scopedTeamIds },
+        createdAt: { gte: periodStart, lt: periodEnd },
+      },
+    });
 
     const teamMap = new Map(scopedTeams.map((t) => [t.id, t]));
     const memberTitleMap = new Map<string, string | null>();
-    for (const m of members) {
-      memberTitleMap.set(`${m.teamId}:${m.userId}`, m.customTitle);
-    }
 
     let totalVerifiedHours = 0;
     let deadlineTasksCount = 0;
@@ -1135,7 +1142,7 @@ export async function getOversightMonthlyReportData(params?: {
       };
     });
 
-    const topContributors = Array.from(contributorAgg.values())
+    const topContributorsBase = Array.from(contributorAgg.values())
       .map((c) => ({
         ...c,
         verifiedHours: Number(c.verifiedHours.toFixed(1)),
@@ -1147,6 +1154,35 @@ export async function getOversightMonthlyReportData(params?: {
         return b.pointsEarned - a.pointsEarned;
       })
       .slice(0, 15);
+
+    const topContributorUserIds = Array.from(
+      new Set(topContributorsBase.map((c) => c.userId))
+    );
+    if (topContributorUserIds.length > 0) {
+      const topMembers = await prisma.teamMember.findMany({
+        where: {
+          teamId: { in: scopedTeamIds },
+          userId: { in: topContributorUserIds },
+        },
+        select: {
+          teamId: true,
+          userId: true,
+          customTitle: true,
+        },
+      });
+      for (const m of topMembers) {
+        memberTitleMap.set(`${m.teamId}:${m.userId}`, m.customTitle);
+      }
+    }
+
+    const teamIdByName = new Map(scopedTeams.map((t) => [t.name, t.id]));
+    const topContributors = topContributorsBase.map((c) => {
+      const tId = teamIdByName.get(c.teamName);
+      return {
+        ...c,
+        customTitle: tId ? (memberTitleMap.get(`${tId}:${c.userId}`) ?? null) : null,
+      };
+    });
 
     const refDigest = crypto
       .createHash("sha256")
@@ -1205,7 +1241,8 @@ export async function getOversightMonthlyReportData(params?: {
           auditEntriesCount,
         },
         teamsBreakdown,
-        completedItems: completedItems.slice(0, 100),
+        completedItemsTotalCount: completedItems.length,
+        completedItems: completedItems.slice(0, 150),
         topContributors,
       },
     };

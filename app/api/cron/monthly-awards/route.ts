@@ -6,7 +6,9 @@ import { prisma } from "@/lib/prisma";
 import { formatArabicMonthYear } from "@/lib/arabic-labels";
 import { getTeamCacheTag, getUserCacheTag } from "@/lib/server/public-cache";
 import { getTerminology } from "@/lib/terminology";
-import { sendTelegramNotification } from "@/lib/telegram";
+import { sendTelegramNotification, runInChunks } from "@/lib/telegram";
+
+export const maxDuration = 60;
 
 function verifyCronAuthorization(req: NextRequest): boolean {
   const cronSecret = process.env.CRON_SECRET;
@@ -67,6 +69,8 @@ export async function POST(req: NextRequest) {
       hoursEarned: number;
       alreadyAwarded: boolean;
     }> = [];
+
+    const pendingTelegramMessages: Array<{ chatId: string; message: string }> = [];
 
     for (const team of teams) {
       const existingAward = await prisma.monthlyAward.findUnique({
@@ -192,59 +196,74 @@ export async function POST(req: NextRequest) {
       const terms = getTerminology(team.teamType);
       const badgeId = `member-of-month-${team.id}-${targetYear}-${targetMonth}`;
 
-      const winnerUser = await prisma.$transaction(async (tx) => {
-        await tx.monthlyAward.create({
-          data: {
-            teamId: team.id,
-            userId: bestUserId!,
-            month: targetMonth,
-            year: targetYear,
-            pointsEarned: bestStats.pointsEarned,
-            hoursEarned: Number(bestStats.hoursEarned.toFixed(2)),
-          },
-        });
+      let winnerUser: {
+        id: string;
+        name: string | null;
+        badges: string | null;
+        telegramChatId: string | null;
+        portfolioSlug: string | null;
+      } | null = null;
 
-        const user = await tx.user.findUnique({
-          where: { id: bestUserId! },
-          select: {
-            id: true,
-            name: true,
-            badges: true,
-            telegramChatId: true,
-            portfolioSlug: true,
-          },
-        });
-
-        if (!user) return null;
-
-        let badgesList: any[] = [];
-        if (user.badges) {
-          try {
-            const parsed = JSON.parse(user.badges);
-            if (Array.isArray(parsed)) badgesList = parsed;
-          } catch {}
-        }
-
-        if (!badgesList.some((b) => b.id === badgeId)) {
-          badgesList.push({
-            id: badgeId,
-            name: terms.memberOfMonthTitle,
-            nameAr: `${terms.memberOfMonthTitle} — ${team.name}`,
-            description: `حاز على لقب ${terms.memberOfMonthTitle} في فريق ${team.name} عن شهر ${monthLabelAr} برصيد ${bestStats.pointsEarned} نقطة.`,
-            awardedAt: now.toISOString(),
+      try {
+        winnerUser = await prisma.$transaction(async (tx) => {
+          await tx.monthlyAward.create({
+            data: {
+              teamId: team.id,
+              userId: bestUserId!,
+              month: targetMonth,
+              year: targetYear,
+              pointsEarned: bestStats.pointsEarned,
+              hoursEarned: Number(bestStats.hoursEarned.toFixed(2)),
+            },
           });
-        }
 
-        await tx.user.update({
-          where: { id: user.id },
-          data: {
-            memberOfMonthCount: { increment: 1 },
-            badges: JSON.stringify(badgesList),
-          },
+          const user = await tx.user.findUnique({
+            where: { id: bestUserId! },
+            select: {
+              id: true,
+              name: true,
+              badges: true,
+              telegramChatId: true,
+              portfolioSlug: true,
+            },
+          });
+
+          if (!user) return null;
+
+          let badgesList: any[] = [];
+          if (user.badges) {
+            try {
+              const parsed = JSON.parse(user.badges);
+              if (Array.isArray(parsed)) badgesList = parsed;
+            } catch {}
+          }
+
+          if (!badgesList.some((b) => b.id === badgeId)) {
+            badgesList.push({
+              id: badgeId,
+              name: terms.memberOfMonthTitle,
+              nameAr: `${terms.memberOfMonthTitle} — ${team.name}`,
+              description: `حاز على لقب ${terms.memberOfMonthTitle} في فريق ${team.name} عن شهر ${monthLabelAr} برصيد ${bestStats.pointsEarned} نقطة.`,
+              awardedAt: now.toISOString(),
+            });
+          }
+
+          await tx.user.update({
+            where: { id: user.id },
+            data: {
+              memberOfMonthCount: { increment: 1 },
+              badges: JSON.stringify(badgesList),
+            },
+          });
+
+          return user;
         });
-
-        return user;
-      });
+      } catch (txErr: any) {
+        if (txErr?.code === "P2002") {
+          continue;
+        }
+        throw txErr;
+      }
 
       if (!winnerUser) continue;
 
@@ -258,9 +277,10 @@ export async function POST(req: NextRequest) {
           `• تم توثيق الوسام رسمياً في جوازك وصفحة الفريق.\n\n` +
           `شكراً لعطائك المستمر وأثرك الملهم! 🚀`;
 
-        await sendTelegramNotification(winnerUser.telegramChatId, message).catch(
-          () => {}
-        );
+        pendingTelegramMessages.push({
+          chatId: winnerUser.telegramChatId,
+          message,
+        });
       }
 
       if (team.slug) {
@@ -281,6 +301,12 @@ export async function POST(req: NextRequest) {
         hoursEarned: Number(bestStats.hoursEarned.toFixed(2)),
         alreadyAwarded: false,
       });
+    }
+
+    if (pendingTelegramMessages.length > 0) {
+      await runInChunks(pendingTelegramMessages, 5, (item) =>
+        sendTelegramNotification(item.chatId, item.message)
+      );
     }
 
     revalidatePath("/dashboard/hall-of-fame");

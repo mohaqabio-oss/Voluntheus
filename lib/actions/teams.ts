@@ -555,18 +555,16 @@ export async function getTeamPassportData(teamId: string) {
       return { success: false, error: "الفريق غير موجود." };
     }
 
-    const approvedSubmissions = await prisma.taskSubmission.findMany({
+    const approvedAgg = await prisma.taskSubmission.aggregate({
       where: {
         status: "APPROVED",
         task: { parentInitiative: { teamId: teamCtx.teamId } },
       },
-      select: { approvedHours: true, submittedHours: true },
+      _sum: { approvedHours: true, submittedHours: true },
     });
 
-    const totalApprovedFromSubmissions = approvedSubmissions.reduce(
-      (sum, s) => sum + (s.approvedHours ?? s.submittedHours ?? 0),
-      0
-    );
+    const totalApprovedFromSubmissions =
+      approvedAgg._sum.approvedHours ?? approvedAgg._sum.submittedHours ?? 0;
 
     const totalFromMembers = team.members.reduce(
       (sum, m) => sum + (m.user?.totalVerifiedHours || 0),

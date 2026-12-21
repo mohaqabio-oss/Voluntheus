@@ -1,7 +1,8 @@
 "use client";
 
-import React from "react";
-import { Send, CheckCircle2, ArrowUpLeft, Sparkles } from "lucide-react";
+import React, { useState } from "react";
+import { Send, CheckCircle2, ArrowUpLeft, Sparkles, Loader2 } from "lucide-react";
+import { generateTelegramConnectUrl } from "@/lib/actions/users";
 
 interface TelegramConnectBannerProps {
   user: {
@@ -13,10 +14,30 @@ interface TelegramConnectBannerProps {
 }
 
 export function TelegramConnectBanner({ user }: TelegramConnectBannerProps) {
+  const [connecting, setConnecting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
   if (!user?.id) return null;
 
   const isConnected = Boolean(user.telegramChatId);
-  const botLink = `https://t.me/VoluntheusBot?start=${user.id}`;
+
+  const handleConnect = async () => {
+    if (connecting) return;
+    setConnecting(true);
+    setErrorMsg(null);
+    try {
+      const res = await generateTelegramConnectUrl();
+      if (res.success && res.url) {
+        window.open(res.url, "_blank", "noopener,noreferrer");
+      } else {
+        setErrorMsg(res.error || "تعذر إنشاء رابط الربط الآمن.");
+      }
+    } catch {
+      setErrorMsg("حدث خطأ أثناء تجهيز رابط الربط. يرجى المحاولة مرة أخرى.");
+    } finally {
+      setConnecting(false);
+    }
+  };
 
   if (isConnected) {
     return (
@@ -49,9 +70,9 @@ export function TelegramConnectBanner({ user }: TelegramConnectBannerProps) {
         </div>
 
         <a
-          href={botLink}
+          href="https://t.me/VoluntheusBot"
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           className="inline-flex min-h-[40px] items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-[#E2E8F0] text-xs font-semibold text-[#0F172A] hover:border-[#0D9488] hover:text-[#0D9488] transition-colors shrink-0"
         >
           <span>فتح محادثة البوت</span>
@@ -84,19 +105,26 @@ export function TelegramConnectBanner({ user }: TelegramConnectBannerProps) {
             استلم إشعارات فورية عند إسناد المهام أو اعتماد الساعات، واقبل المهام
             وأرسلها للمراجعة مباشرة من داخل تطبيق تليجرام.
           </p>
+          {errorMsg && (
+            <p className="text-xs font-semibold text-rose-600 pt-1">{errorMsg}</p>
+          )}
         </div>
       </div>
 
-      <a
-        href={botLink}
-        target="_blank"
-        rel="noreferrer"
-        className="inline-flex min-h-[44px] items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0D9488] text-white text-xs font-bold hover:bg-[#0F766E] transition-colors shadow-xs shrink-0"
+      <button
+        type="button"
+        onClick={handleConnect}
+        disabled={connecting}
+        className="inline-flex min-h-[44px] items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#0D9488] text-white text-xs font-bold hover:bg-[#0F766E] transition-colors shadow-xs shrink-0 disabled:opacity-60 cursor-pointer"
       >
-        <Send className="h-4 w-4" />
-        <span>ربط حساب تليجرام</span>
+        {connecting ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <Send className="h-4 w-4" />
+        )}
+        <span>{connecting ? "جاري التجهيز..." : "ربط حساب تليجرام"}</span>
         <ArrowUpLeft className="h-3.5 w-3.5" />
-      </a>
+      </button>
     </div>
   );
 }

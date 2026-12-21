@@ -1,7 +1,13 @@
 "use server";
 
 import { revalidatePath, revalidateTag } from "next/cache";
-import { TaskPriority, TaskStatus, SubmissionStatus, DisputeStatus } from "@prisma/client";
+import {
+  TaskPriority,
+  TaskStatus,
+  SubmissionStatus,
+  DisputeStatus,
+  TeamRole,
+} from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import {
@@ -179,6 +185,7 @@ const submitTaskWorkSchema = z
 
 const approveTaskSchema = z.object({
   taskId: idSchema,
+  submissionId: idSchema.optional(),
   approvedHours: z.coerce.number().positive().max(500).optional(),
   reviewerFeedback: z.string().trim().max(2000).optional(),
 });
@@ -357,7 +364,7 @@ export async function getTaskDetails(taskId: string) {
           },
         },
         assignedTo: {
-          select: { id: true, name: true, email: true, avatarUrl: true, telegramChatId: true },
+          select: { id: true, name: true, email: true, avatarUrl: true },
         },
         createdBy: {
           select: { id: true, name: true, email: true },
@@ -398,9 +405,21 @@ export async function getTaskDetails(taskId: string) {
     }
 
     const owningTeamId = task.teamId || task.parentInitiative.teamId;
-    await requireTeamMember(owningTeamId);
+    const memberCtx = await requireTeamMember(owningTeamId);
+    const canReview =
+      memberCtx.isMasterAdmin ||
+      memberCtx.role === TeamRole.TEAM_OWNER ||
+      (memberCtx.role === TeamRole.TEAM_ADMIN &&
+        memberCtx.permissions.canReviewTasks === true);
 
-    return { success: true, data: task };
+    return {
+      success: true,
+      data: task,
+      permissions: {
+        isAdmin: memberCtx.isTeamAdmin,
+        canReview,
+      },
+    };
   } catch (error: any) {
     console.error("[getTaskDetails Error]", error);
     return { success: false, error: formatActionError(error, "تعذر جلب تفاصيل المهمة.") };
@@ -725,39 +744,32 @@ export async function updateTaskStatus(taskId: string, status: TaskStatus) {
     const owningTeamId = existing.teamId || existing.parentInitiative.teamId;
     await requireTeamPermission("canCreateTasks", owningTeamId);
 
+    if (existing.status === TaskStatus.COMPLETED) {
+      return {
+        success: false,
+        error: "لا يمكن تعديل حالة مهمة مكتملة ومعتمدة.",
+      };
+    }
+
+    if (parsed.data.status === TaskStatus.COMPLETED) {
+      return {
+        success: false,
+        error: "يتم اعتماد المهمة وإكمالها عبر مسار المراجعة والاعتماد فقط.",
+      };
+    }
+
     const updated = await prisma.task.update({
       where: { id: parsed.data.taskId },
       data: { status: parsed.data.status },
       include: {
-        assignedTo: true,
+        assignedTo: {
+          select: { id: true, name: true, email: true, avatarUrl: true },
+        },
         parentInitiative: {
-          include: {
-            team: {
-              include: {
-                members: {
-                  where: { role: { in: ["TEAM_OWNER", "TEAM_ADMIN"] } },
-                },
-              },
-            },
-          },
+          select: { id: true, title: true, teamId: true },
         },
       },
     });
-
-    if (parsed.data.status === TaskStatus.COMPLETED) {
-      for (const m of updated.parentInitiative.team.members) {
-        await dispatchTelegramAlert({
-          userId: m.userId,
-          eventType: "TASK_COMPLETED",
-          payload: {
-            taskTitle: updated.title,
-            teamName: updated.parentInitiative.team.name,
-            volunteerName: updated.assignedTo?.name || "متطوع",
-            hours: updated.estimatedHours,
-          },
-        });
-      }
-    }
 
     revalidatePath("/dashboard");
     revalidatePath("/dashboard/tasks");
@@ -860,6 +872,7 @@ export async function claimOpenTask(taskId: string) {
         ...teamScopeWhere(memberCtx.teamId),
         assignedToId: null,
         isOpenShift: true,
+        status: TaskStatus.OPEN,
       },
       data: {
         assignedToId: memberCtx.userId,
@@ -964,24 +977,57 @@ export async function acceptTask(taskId: string, _userId?: string) {
     const owningTeamId = task.teamId || task.parentInitiative.teamId;
     const memberCtx = await requireTeamMember(owningTeamId);
 
-    if (task.assignedToId && task.assignedToId !== memberCtx.userId && !memberCtx.isTeamAdmin) {
+    if (task.assignedToId && task.assignedToId !== memberCtx.userId) {
       return { success: false, error: "المهمة مسندة لمتطوع آخر." };
     }
 
-    const updated = await prisma.task.update({
-      where: { id: parsedId.data },
-      data: {
-        status: TaskStatus.IN_PROGRESS,
-        assignedToId: task.assignedToId || memberCtx.userId,
-      },
-    });
+    if (task.isOpenShift && !task.assignedToId) {
+      const claimResult = await prisma.task.updateMany({
+        where: {
+          id: parsedId.data,
+          ...teamScopeWhere(memberCtx.teamId),
+          status: TaskStatus.OPEN,
+          isOpenShift: true,
+          assignedToId: null,
+        },
+        data: {
+          status: TaskStatus.IN_PROGRESS,
+          assignedToId: memberCtx.userId,
+          teamId: memberCtx.teamId,
+        },
+      });
+      if (claimResult.count === 0) {
+        return {
+          success: false,
+          error: "تعذر قبول المهمة المفتوحة لأنها استُلمت أو تغيرت حالتها مسبقاً.",
+        };
+      }
+    } else {
+      const acceptResult = await prisma.task.updateMany({
+        where: {
+          id: parsedId.data,
+          ...teamScopeWhere(memberCtx.teamId),
+          status: TaskStatus.ASSIGNED,
+          assignedToId: memberCtx.userId,
+        },
+        data: {
+          status: TaskStatus.IN_PROGRESS,
+        },
+      });
+      if (acceptResult.count === 0) {
+        return {
+          success: false,
+          error: "لا يمكن قبول المهمة لأنها ليست في حالة «مُسنَدة» لك أو تم تحديث حالتها مسبقاً.",
+        };
+      }
+    }
 
     revalidatePath("/dashboard");
     revalidatePath("/dashboard/tasks");
     revalidatePath(`/dashboard/tasks/${parsedId.data}`);
     revalidatePath("/dashboard/my-tasks");
 
-    return { success: true, data: updated };
+    return { success: true };
   } catch (error: any) {
     console.error("[acceptTask Error]", error);
     return { success: false, error: formatActionError(error, "فشل قبول المهمة.") };
@@ -1288,6 +1334,7 @@ export async function approveTask(input: {
   try {
     const parsed = approveTaskSchema.safeParse({
       taskId: input.taskId,
+      submissionId: input.submissionId,
       approvedHours: input.approvedHours,
       reviewerFeedback: input.reviewerFeedback,
     });
@@ -1303,7 +1350,9 @@ export async function approveTask(input: {
       where: { id: parsed.data.taskId },
       include: {
         parentInitiative: { include: { team: true } },
-        assignedTo: true,
+        assignedTo: {
+          select: { id: true, name: true, email: true, portfolioSlug: true },
+        },
         submissions: {
           orderBy: { createdAt: "desc" },
           take: 1,
@@ -1331,7 +1380,7 @@ export async function approveTask(input: {
     const hoursToCredit =
       parsed.data.approvedHours ??
       (task.isHoursDisputed && task.actualHoursSpent ? task.actualHoursSpent : task.estimatedHours);
-    const targetSubmissionId = input.submissionId || task.submissions[0]?.id;
+    const targetSubmissionId = parsed.data.submissionId || task.submissions[0]?.id;
     const creditUserId = task.assignedToId || task.submissions[0]?.volunteerId || null;
     const now = new Date();
     const submittedAt = task.submissions[0]?.createdAt ?? now;
@@ -1375,12 +1424,15 @@ export async function approveTask(input: {
       }
 
       if (targetSubmissionId) {
-        const currentSub = await tx.taskSubmission.findUnique({
-          where: { id: targetSubmissionId },
-          select: { disputeStatus: true },
+        const currentSub = await tx.taskSubmission.findFirst({
+          where: { id: targetSubmissionId, taskId: task.id },
+          select: { id: true, disputeStatus: true },
         });
+        if (!currentSub) {
+          throw new Error("SUBMISSION_MISMATCH");
+        }
         await tx.taskSubmission.update({
-          where: { id: targetSubmissionId },
+          where: { id: currentSub.id },
           data: {
             status: SubmissionStatus.APPROVED,
             approvedHours: hoursToCredit,
@@ -1388,10 +1440,10 @@ export async function approveTask(input: {
             reviewedById: adminCtx.userId,
             reviewerFeedback: parsed.data.reviewerFeedback || "تم اعتماد المهمة وساعات العمل.",
             disputeStatus:
-              currentSub?.disputeStatus === DisputeStatus.OPEN
+              currentSub.disputeStatus === DisputeStatus.OPEN
                 ? DisputeStatus.RESOLVED_APPROVED
-                : currentSub?.disputeStatus,
-            resolvedAt: currentSub?.disputeStatus === DisputeStatus.OPEN ? now : undefined,
+                : currentSub.disputeStatus,
+            resolvedAt: currentSub.disputeStatus === DisputeStatus.OPEN ? now : undefined,
           },
         });
       }
@@ -1495,6 +1547,9 @@ export async function approveTask(input: {
   } catch (error: any) {
     if (error?.message === "NOT_IN_REVIEW") {
       return { success: false, error: "تم اعتماد هذه المهمة أو تغيرت حالتها مسبقاً." };
+    }
+    if (error?.message === "SUBMISSION_MISMATCH") {
+      return { success: false, error: "التسليم المحدد لا يتبع هذه المهمة أو غير مصرح بتعديله." };
     }
     console.error("[approveTask Error]", error);
     return { success: false, error: formatActionError(error, "فشل اعتماد المهمة.") };

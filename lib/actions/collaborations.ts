@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import {
+  AuthGuardError,
   isAuthGuardError,
   requireSession,
   requireTeamPermission,
@@ -85,6 +86,13 @@ async function verifyCollaborationPartyAdmin(
     where: { id: auth.userId },
     select: { globalRole: true },
   });
+  if (dbUser?.globalRole === "OFFICIAL_SUPERVISOR") {
+    throw new AuthGuardError(
+      "حسابات المشرفين الرسميين مخصصة للرقابة والقراءة فقط ولا يمكنها إدارة عقود التعاون.",
+      "FORBIDDEN",
+      403
+    );
+  }
   const isMasterAdmin = dbUser?.globalRole === "MASTER_ADMIN";
 
   const [senderMembership, receiverMembership] = await Promise.all([
@@ -420,9 +428,44 @@ export async function updateCollaborationStatus(
       return { success: false, error: "غير مصرح لك بتغيير حالة هذا العقد." };
     }
 
-    const updated = await prisma.collaboration.update({
-      where: { id: collaboration.id },
+    if (collaboration.status === "REJECTED" || collaboration.status === "COMPLETED") {
+      return { success: false, error: "لا يمكن تعديل حالة عقد مرفوض أو مكتمل مسبقاً." };
+    }
+
+    if (parsed.data.status === "ACTIVE") {
+      if (collaboration.status !== "PENDING" && collaboration.status !== "NEGOTIATING") {
+        return { success: false, error: "لا يمكن تفعيل هذا العقد من حالته الحالية." };
+      }
+      if (!party.isMasterAdmin && !party.isReceiverAdmin) {
+        return {
+          success: false,
+          error: "فقط إدارة الفريق المستقبِل يمكنها قبول وتفعيل عقد التعاون.",
+        };
+      }
+    } else if (parsed.data.status === "REJECTED") {
+      if (collaboration.status !== "PENDING" && collaboration.status !== "NEGOTIATING") {
+        return { success: false, error: "لا يمكن إلغاء أو رفض عقد تم تفعيله مسبقاً." };
+      }
+    } else if (parsed.data.status === "COMPLETED") {
+      if (collaboration.status !== "ACTIVE") {
+        return { success: false, error: "لا يمكن إنهاء العقد إلا إذا كان في حالة نشطة." };
+      }
+    }
+
+    const updateLock = await prisma.collaboration.updateMany({
+      where: { id: collaboration.id, status: collaboration.status },
       data: { status: parsed.data.status },
+    });
+
+    if (updateLock.count === 0) {
+      return {
+        success: false,
+        error: "تم تحديث حالة العقد مسبقاً. يرجى تحديث الصفحة والمحاولة مرة أخرى.",
+      };
+    }
+
+    const updated = await prisma.collaboration.findUnique({
+      where: { id: collaboration.id },
     });
 
     if (parsed.data.status === "ACTIVE") {

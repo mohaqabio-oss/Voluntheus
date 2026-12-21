@@ -1,4 +1,5 @@
 import React, { Suspense } from "react";
+import { unstable_cache } from "next/cache";
 import Link from "next/link";
 import {
   ShieldCheck,
@@ -22,33 +23,28 @@ import { getLandingPageSettings } from "@/lib/actions/landing";
 import { WelcomeOnboardingBanner } from "@/components/onboarding/welcome-banner";
 import { prisma } from "@/lib/prisma";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 120;
 
-export default async function LandingPage() {
-  const settingsRes = await getLandingPageSettings();
-  const settings = settingsRes.data;
-
-  // Fetch verified teams (or latest active teams as fallback)
-  let displayTeams: any[] = [];
-  const teamSummarySelect = {
-    id: true,
-    name: true,
-    slug: true,
-    description: true,
-    logoUrl: true,
-    isVerified: true,
-    category: {
-      select: { id: true, name: true, slug: true },
+const teamSummarySelect = {
+  id: true,
+  name: true,
+  slug: true,
+  description: true,
+  logoUrl: true,
+  isVerified: true,
+  category: {
+    select: { id: true, name: true, slug: true },
+  },
+  _count: {
+    select: {
+      members: true,
+      initiatives: true,
     },
-    _count: {
-      select: {
-        members: true,
-        initiatives: true,
-      },
-    },
-  } as const;
+  },
+} as const;
 
-  try {
+const getCachedFeaturedTeams = unstable_cache(
+  async () => {
     const verifiedTeams = await prisma.team.findMany({
       where: { isVerified: true },
       take: 6,
@@ -56,14 +52,28 @@ export default async function LandingPage() {
       orderBy: { createdAt: "desc" },
     });
 
-    displayTeams =
-      verifiedTeams.length > 0
-        ? verifiedTeams
-        : await prisma.team.findMany({
-            take: 6,
-            select: teamSummarySelect,
-            orderBy: { createdAt: "desc" },
-          });
+    if (verifiedTeams.length > 0) {
+      return verifiedTeams;
+    }
+
+    return prisma.team.findMany({
+      take: 6,
+      select: teamSummarySelect,
+      orderBy: { createdAt: "desc" },
+    });
+  },
+  ["landing-featured-teams"],
+  { revalidate: 120, tags: ["public-teams"] }
+);
+
+export default async function LandingPage() {
+  const settingsRes = await getLandingPageSettings();
+  const settings = settingsRes.data;
+
+  // Fetch cached verified teams (or latest active teams as fallback)
+  let displayTeams: any[] = [];
+  try {
+    displayTeams = await getCachedFeaturedTeams();
   } catch (err) {
     console.error("[LandingPage teams query error]", err);
     displayTeams = [];

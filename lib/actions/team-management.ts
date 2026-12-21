@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath, revalidateTag } from "next/cache";
-import { Prisma, TeamRole } from "@prisma/client";
+import { GlobalRole, Prisma, TeamRole } from "@prisma/client";
 import { z } from "zod";
 import {
   isAuthGuardError,
@@ -524,12 +524,25 @@ export async function addMemberToTeam(input: {
     const email = parsed.data.email.toLowerCase();
     const user = await prisma.user.findUnique({
       where: { email },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        globalRole: true,
+      },
     });
 
     if (!user) {
       return {
         success: false,
         error: `لم يتم العثور على حساب مسجل بالبريد "${email}". يرجى تسجيل الحساب أولاً.`,
+      };
+    }
+
+    if (user.globalRole === GlobalRole.OFFICIAL_SUPERVISOR) {
+      return {
+        success: false,
+        error: "لا يمكن إضافة حساب مشرف رسمي كعضو في فريق.",
       };
     }
 
@@ -556,7 +569,16 @@ export async function addMemberToTeam(input: {
         departmentId: parsed.data.departmentId || null,
       },
       include: {
-        user: true,
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatarUrl: true,
+            globalRole: true,
+            headline: true,
+          },
+        },
         department: true,
         team: true,
       },
@@ -591,7 +613,16 @@ export async function removeTeamMember(teamMemberId: string) {
 
     const member = await prisma.teamMember.findUnique({
       where: { id: parsedId.data },
-      include: { team: true, user: true },
+      include: {
+        team: true,
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+          },
+        },
+      },
     });
 
     if (!member) {

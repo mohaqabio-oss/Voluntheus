@@ -5,6 +5,7 @@ import { AuthOptions } from "next-auth";
 import CredentialsProvider from "next-auth/providers/credentials";
 import GoogleProvider from "next-auth/providers/google";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { UserTeamMembership } from "@/types/next-auth";
 
 const nextAuthSecret = process.env.NEXTAUTH_SECRET;
@@ -71,6 +72,33 @@ async function generateUniquePortfolioSlug(seedText: string): Promise<string> {
   return candidate;
 }
 
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function extractClientIpFromAuthReq(req: any): string {
+  const headers = req?.headers;
+  if (!headers) return "unknown";
+  const readHeader = (name: string): string | null => {
+    if (typeof headers.get === "function") {
+      return headers.get(name);
+    }
+    const lower = name.toLowerCase();
+    const val = headers[lower] ?? headers[name];
+    return typeof val === "string" ? val : null;
+  };
+  const forwarded = readHeader("x-forwarded-for");
+  if (forwarded) {
+    const firstIp = forwarded.split(",")[0]?.trim();
+    if (firstIp) return firstIp;
+  }
+  const realIp = readHeader("x-real-ip")?.trim();
+  return realIp || "unknown";
+}
+
 const providers: AuthOptions["providers"] = [
   CredentialsProvider({
     name: "Email & Password",
@@ -78,7 +106,7 @@ const providers: AuthOptions["providers"] = [
       email: { label: "Email", type: "email" },
       password: { label: "Password", type: "password" },
     },
-    async authorize(credentials) {
+    async authorize(credentials, req) {
       try {
         if (!credentials?.email || !credentials?.password) {
           return null;
@@ -86,6 +114,24 @@ const providers: AuthOptions["providers"] = [
 
         const inputEmail = credentials.email.toLowerCase().trim();
         const inputPassword = credentials.password;
+        const clientIp = extractClientIpFromAuthReq(req);
+
+        const emailRate = checkRateLimit(`login:email:${inputEmail}`, {
+          limit: 10,
+          windowMs: 15 * 60 * 1000,
+        });
+        if (!emailRate.allowed) {
+          return null;
+        }
+        if (clientIp !== "unknown") {
+          const ipRate = checkRateLimit(`login:ip:${clientIp}`, {
+            limit: 30,
+            windowMs: 15 * 60 * 1000,
+          });
+          if (!ipRate.allowed) {
+            return null;
+          }
+        }
 
         const configuredAdminEmail = (
           process.env.ADMIN_EMAIL ||
@@ -102,7 +148,7 @@ const providers: AuthOptions["providers"] = [
           configuredAdminEmail &&
           configuredAdminPassword &&
           inputEmail === configuredAdminEmail &&
-          inputPassword === configuredAdminPassword
+          timingSafeStringEqual(inputPassword, configuredAdminPassword)
         ) {
           let adminUser = await prisma.user.findUnique({
             where: { email: inputEmail },

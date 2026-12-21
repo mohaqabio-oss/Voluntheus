@@ -12,6 +12,7 @@ import { isAuthGuardError, requireSession } from "@/lib/auth-guards";
 import { mediaUrlSchema } from "@/lib/media-validation";
 import { prisma } from "@/lib/prisma";
 import { getUserCacheTag } from "@/lib/server/public-cache";
+import { createTelegramLinkToken } from "@/lib/telegram-link";
 
 const updateAvatarSchema = z.object({
   avatarUrl: mediaUrlSchema.nullable(),
@@ -394,6 +395,50 @@ export async function unlinkGoogleAccount() {
       error: isAuthGuardError(error)
         ? error.message
         : "تعذر فصل حساب Google.",
+    };
+  }
+}
+
+/**
+ * Generates a short-lived (10-minute) HMAC-SHA256 signed Telegram deep link
+ * so account binding cannot be hijacked using raw public user IDs.
+ */
+export async function generateTelegramConnectUrl(): Promise<{
+  success: boolean;
+  url?: string;
+  error?: string;
+}> {
+  try {
+    const auth = await requireSession();
+
+    const dbUser = await prisma.user.findUnique({
+      where: { id: auth.userId },
+      select: { id: true, globalRole: true },
+    });
+
+    if (!dbUser) {
+      return { success: false, error: "حساب المستخدم غير موجود." };
+    }
+
+    if (dbUser.globalRole === "OFFICIAL_SUPERVISOR") {
+      return {
+        success: false,
+        error: "حسابات المشرفين الرسميين مخصصة للرقابة والقراءة فقط.",
+      };
+    }
+
+    const token = createTelegramLinkToken(dbUser.id);
+    return {
+      success: true,
+      url: `https://t.me/VoluntheusBot?start=${token}`,
+    };
+  } catch (error: any) {
+    console.error("[generateTelegramConnectUrl Error]", error);
+    return {
+      success: false,
+      error: isAuthGuardError(error)
+        ? error.message
+        : "تعذر إنشاء رابط ربط تيليكرام الآمن.",
     };
   }
 }

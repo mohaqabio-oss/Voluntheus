@@ -13,36 +13,39 @@ export async function getMasterAdminMetrics() {
   try {
     await requireMasterAdmin();
 
-    const [totalTeams, totalUsers, openDisputes, telegramLinkedCount, teams, usersAggregate] =
-      await Promise.all([
-        prisma.team.count(),
-        prisma.user.count(),
-        prisma.taskSubmission.count({
-          where: {
-            OR: [
-              { status: SubmissionStatus.DISPUTED },
-              { disputeStatus: DisputeStatus.OPEN },
-            ],
+    // Batch into groups of 3 to respect Hostinger MySQL connection_limit=5
+    const [totalTeams, totalUsers, openDisputes] = await Promise.all([
+      prisma.team.count(),
+      prisma.user.count(),
+      prisma.taskSubmission.count({
+        where: {
+          OR: [
+            { status: SubmissionStatus.DISPUTED },
+            { disputeStatus: DisputeStatus.OPEN },
+          ],
+        },
+      }),
+    ]);
+
+    const [telegramLinkedCount, teams, usersAggregate] = await Promise.all([
+      prisma.user.count({
+        where: { telegramChatId: { not: null } },
+      }),
+      prisma.team.findMany({
+        include: {
+          _count: {
+            select: { members: true, initiatives: true },
           },
-        }),
-        prisma.user.count({
-          where: { telegramChatId: { not: null } },
-        }),
-        prisma.team.findMany({
-          include: {
-            _count: {
-              select: { members: true, initiatives: true },
-            },
-          },
-          orderBy: { createdAt: "desc" },
-          take: 5,
-        }),
-        prisma.user.aggregate({
-          _sum: {
-            totalVerifiedHours: true,
-          },
-        }),
-      ]);
+        },
+        orderBy: { createdAt: "desc" },
+        take: 5,
+      }),
+      prisma.user.aggregate({
+        _sum: {
+          totalVerifiedHours: true,
+        },
+      }),
+    ]);
 
     return {
       success: true,
@@ -79,15 +82,8 @@ export async function getTeamDashboardMetrics(teamId?: string) {
     const adminCtx = await requireTeamAdmin(teamId);
     const verifiedTeamId = adminCtx.teamId;
 
-    const [
-      activeInitiatives,
-      openTasks,
-      activeMembersCount,
-      pendingSubmissions,
-      activeDisputes,
-      recentTasks,
-      approvedSubmissions,
-    ] = await Promise.all([
+    // Batch into small groups (<= 3) to avoid saturating connection_limit=5
+    const [activeInitiatives, openTasks, activeMembersCount] = await Promise.all([
       prisma.initiative.count({
         where: {
           teamId: verifiedTeamId,
@@ -105,6 +101,9 @@ export async function getTeamDashboardMetrics(teamId?: string) {
       prisma.teamMember.count({
         where: { teamId: verifiedTeamId },
       }),
+    ]);
+
+    const [pendingSubmissions, activeDisputes] = await Promise.all([
       prisma.taskSubmission.findMany({
         where: {
           status: SubmissionStatus.PENDING,
@@ -144,6 +143,9 @@ export async function getTeamDashboardMetrics(teamId?: string) {
         orderBy: { disputedAt: "desc" },
         take: 5,
       }),
+    ]);
+
+    const [recentTasks, approvedAgg] = await Promise.all([
       prisma.task.findMany({
         where: {
           parentInitiative: { teamId: verifiedTeamId },
@@ -160,12 +162,12 @@ export async function getTeamDashboardMetrics(teamId?: string) {
         orderBy: { createdAt: "desc" },
         take: 40,
       }),
-      prisma.taskSubmission.findMany({
+      prisma.taskSubmission.aggregate({
         where: {
           status: SubmissionStatus.APPROVED,
           task: { parentInitiative: { teamId: verifiedTeamId } },
         },
-        select: { approvedHours: true, submittedHours: true },
+        _sum: { approvedHours: true, submittedHours: true },
       }),
     ]);
 
@@ -174,10 +176,8 @@ export async function getTeamDashboardMetrics(teamId?: string) {
       0
     );
 
-    const totalHoursApproved = approvedSubmissions.reduce(
-      (sum, s) => sum + (s.approvedHours ?? s.submittedHours ?? 0),
-      0
-    );
+    const totalHoursApproved =
+      approvedAgg._sum.approvedHours ?? approvedAgg._sum.submittedHours ?? 0;
 
     return {
       success: true,
@@ -226,7 +226,7 @@ export async function getVolunteerDashboardMetrics(_userId?: string) {
   try {
     const auth = await requireSession();
 
-    const [user, activeTasks, pendingSubmissions] = await Promise.all([
+    const [user, activeTasks, pendingSubmissionsAgg] = await Promise.all([
       prisma.user.findUnique({
         where: { id: auth.userId },
         select: {
@@ -258,20 +258,18 @@ export async function getVolunteerDashboardMetrics(_userId?: string) {
           },
         },
         orderBy: { deadline: "asc" },
+        take: 50,
       }),
-      prisma.taskSubmission.findMany({
+      prisma.taskSubmission.aggregate({
         where: {
           volunteerId: auth.userId,
           status: SubmissionStatus.PENDING,
         },
-        select: { submittedHours: true },
+        _sum: { submittedHours: true },
       }),
     ]);
 
-    const pendingHoursTotal = pendingSubmissions.reduce(
-      (sum, s) => sum + (s.submittedHours || 0),
-      0
-    );
+    const pendingHoursTotal = pendingSubmissionsAgg._sum.submittedHours || 0;
 
     return {
       success: true,

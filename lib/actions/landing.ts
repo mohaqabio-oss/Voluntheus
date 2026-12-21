@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { z } from "zod";
 import { isAuthGuardError, requireMasterAdmin } from "@/lib/auth-guards";
 import { prisma } from "@/lib/prisma";
@@ -58,14 +58,22 @@ const updateLandingSchema = z.object({
   customShortcutText: z.string().trim().max(100).optional(),
 });
 
+const getCachedLandingPageRow = unstable_cache(
+  async () => {
+    return prisma.landingPageSettings.findUnique({
+      where: { id: "default" },
+    });
+  },
+  ["landing-page-settings"],
+  { revalidate: 300, tags: ["landing-settings"] }
+);
+
 export async function getLandingPageSettings(): Promise<{
   success: boolean;
   data: LandingSettingsData;
 }> {
   try {
-    const settings = await prisma.landingPageSettings.findUnique({
-      where: { id: "default" },
-    });
+    const settings = await getCachedLandingPageRow();
 
     if (!settings) {
       return { success: true, data: DEFAULT_LANDING_SETTINGS };
@@ -138,6 +146,7 @@ export async function updateLandingPageSettings(input: {
       },
     });
 
+    revalidateTag("landing-settings", { expire: 0 });
     revalidatePath("/");
     revalidatePath("/dashboard/admin/settings");
 

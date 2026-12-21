@@ -18,7 +18,7 @@ export default async function DashboardLayout({
     redirect("/oversight");
   }
 
-  if (!hasTeamAccess || !context) {
+  if (!context) {
     redirect("/");
   }
 

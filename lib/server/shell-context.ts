@@ -1,10 +1,11 @@
+import { cache } from "react";
 import { getServerSession } from "next-auth";
 import { GlobalRole, TeamRole } from "@prisma/client";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import type { InitialShellContext, RoleView } from "@/components/layout/nav-config";
 
-export async function loadShellContext(): Promise<{
+export const loadShellContext = cache(async function loadShellContext(): Promise<{
   authenticated: boolean;
   hasTeamAccess: boolean;
   isOfficialSupervisor: boolean;
@@ -81,7 +82,15 @@ export async function loadShellContext(): Promise<{
       authenticated: true,
       hasTeamAccess: false,
       isOfficialSupervisor: false,
-      context: null,
+      context: {
+        role: "VOLUNTEER",
+        user: {
+          ...dbUser,
+          busyUntil: dbUser.busyUntil ? dbUser.busyUntil.toISOString() : null,
+        },
+        activeTeam: null,
+        teams: [],
+      },
     };
   }
 
@@ -128,4 +137,4 @@ export async function loadShellContext(): Promise<{
       teams,
     },
   };
-}
+});

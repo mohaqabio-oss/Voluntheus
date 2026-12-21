@@ -9,6 +9,7 @@ import { SubmitProposalModal } from "./submit-proposal-modal";
 interface TeamActionButtonsProps {
   targetTeam: {
     id: string;
+    slug: string;
     name: string;
     logoUrl?: string | null;
   };
@@ -35,7 +36,8 @@ export function TeamActionButtons({
     return (
       <div className="flex flex-wrap items-center gap-3">
         <Link
-          href={`/login?callbackUrl=/teams/${targetTeam.id}`}
+          href={`/login?callbackUrl=/teams/${targetTeam.slug}`}
+          prefetch={false}
           className="inline-flex items-center gap-2 rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 shadow-xs hover:border-orange-500 hover:text-orange-600 transition-all"
         >
           <LogIn className="h-4 w-4 text-orange-500" />

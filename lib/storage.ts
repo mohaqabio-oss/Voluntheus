@@ -23,15 +23,20 @@ function getR2Config() {
   const publicUrl = process.env.R2_PUBLIC_URL?.trim()?.replace(/\/+$/, "");
   const accessKeyId = process.env.R2_ACCESS_KEY_ID?.trim();
   const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY?.trim();
+  const region =
+    process.env.R2_REGION?.trim() ||
+    process.env.S3_REGION?.trim() ||
+    "ap-northeast-1";
 
   if (bucket && endpoint && publicUrl && accessKeyId && secretAccessKey) {
-    return { bucket, endpoint, publicUrl, accessKeyId, secretAccessKey };
+    return { bucket, endpoint, publicUrl, accessKeyId, secretAccessKey, region };
   }
   return null;
 }
 
 /**
- * Uploads an image buffer to Cloudflare R2 using AWS Signature Version 4 (S3-compatible PUT).
+ * Uploads an image buffer to S3-compatible storage (Supabase Storage S3 / Cloudflare R2)
+ * using AWS Signature Version 4 with explicit path-style addressing (`forcePathStyle: true`).
  */
 async function uploadToR2(
   objectKey: string,
@@ -39,7 +44,7 @@ async function uploadToR2(
   contentType: string,
   config: NonNullable<ReturnType<typeof getR2Config>>
 ): Promise<StorageUploadResult> {
-  const region = "auto";
+  const region = config.region;
   const service = "s3";
   const now = new Date();
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
@@ -104,6 +109,7 @@ async function uploadToR2(
       Authorization: authorization,
     },
     body: new Uint8Array(buffer),
+    signal: AbortSignal.timeout(15_000),
   });
 
   if (!response.ok) {
@@ -156,6 +162,13 @@ export async function storeMediaBuffer(
       r2Config
     );
   }
+
+  if (process.env.NODE_ENV === "production" || process.env.VERCEL === "1") {
+    throw new Error(
+      "إعدادات التخزين السحابي (S3/R2) غير مكتملة في بيئة الإنتاج. يرجى التواصل مع مدير النظام."
+    );
+  }
+
   return uploadToLocalPublic(folder, fileName, buffer);
 }
 

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { SubmissionStatus, TaskStatus } from "@prisma/client";
 import { sendTelegramApi, dispatchTelegramAlert } from "@/lib/telegram";
+import { verifyTelegramLinkToken } from "@/lib/telegram-link";
 
 function verifyTelegramSecret(req: NextRequest): boolean {
   const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
@@ -29,17 +30,32 @@ export async function POST(req: NextRequest) {
 
     const update = await req.json();
 
-    // 1. Handle incoming message (e.g. /start <userId>)
+    // 1. Handle incoming message (e.g. /start <signedToken>)
     if (update.message) {
       const { text, chat, from } = update.message;
       const chatId = String(chat?.id ?? "");
       const username = from?.username || from?.first_name || "متطوع";
 
       if (text && typeof text === "string" && text.startsWith("/start") && chatId) {
-        const parts = text.split(" ");
-        const userId = parts.length > 1 ? parts[1].trim() : null;
+        const parts = text.trim().split(/\s+/);
+        const rawPayload = parts.length > 1 ? parts[1].trim() : null;
 
-        if (userId) {
+        if (rawPayload) {
+          const verified = verifyTelegramLinkToken(rawPayload);
+
+          if (!verified.valid) {
+            await sendTelegramApi("sendMessage", {
+              chat_id: chatId,
+              parse_mode: "Markdown",
+              text:
+                verified.reason === "EXPIRED"
+                  ? "انتهت صلاحية رابط الربط (صالح لمدة 10 دقائق فقط). يرجى العودة إلى منصة فولنثيوس والنقر على «ربط تليجرام» للحصول على رابط جديد."
+                  : "رابط الربط غير صالح أو غير موثوق. يرجى استخدام زر «ربط تليجرام» من داخل حسابك في منصة فولنثيوس.",
+            });
+            return NextResponse.json({ ok: true, linked: false });
+          }
+
+          const userId = verified.userId;
           const user = await prisma.user.findUnique({
             where: { id: userId },
             select: { id: true, name: true, telegramChatId: true },
@@ -56,14 +72,26 @@ export async function POST(req: NextRequest) {
               return NextResponse.json({ ok: true, linked: false });
             }
 
-            await prisma.user.update({
-              where: { id: userId },
-              data: {
-                telegramChatId: chatId,
-                telegramUsername: username,
-                telegramNotificationsEnabled: true,
-              },
-            });
+            try {
+              await prisma.user.update({
+                where: { id: userId },
+                data: {
+                  telegramChatId: chatId,
+                  telegramUsername: username,
+                  telegramNotificationsEnabled: true,
+                },
+              });
+            } catch (linkErr: any) {
+              if (linkErr?.code === "P2002") {
+                await sendTelegramApi("sendMessage", {
+                  chat_id: chatId,
+                  parse_mode: "Markdown",
+                  text: "حساب تليجرام هذا مرتبط بالفعل بحساب آخر في منصة فولنثيوس.",
+                });
+                return NextResponse.json({ ok: true, linked: false });
+              }
+              throw linkErr;
+            }
 
             await sendTelegramApi("sendMessage", {
               chat_id: chatId,

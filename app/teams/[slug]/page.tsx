@@ -292,6 +292,7 @@ export default async function PublicTeamHubPage({ params }: TeamPageProps) {
                 <TeamHubActions
                   targetTeam={{
                     id: team.id,
+                    slug: team.slug,
                     name: team.name,
                     logoUrl: team.logoUrl,
                   }}

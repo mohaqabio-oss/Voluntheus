@@ -3,7 +3,7 @@ import { TopNavbar } from "@/components/layout/top-navbar";
 import { PublicFooter } from "@/components/layout/public-footer";
 import { getLandingPageSettings } from "@/lib/actions/landing";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 300;
 
 export default async function PublicLayout({
   children,

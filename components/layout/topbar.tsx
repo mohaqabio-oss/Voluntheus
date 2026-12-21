@@ -25,6 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { BusyStatusModal } from "@/components/user/busy-status-modal";
+import { generateTelegramConnectUrl } from "@/lib/actions/users";
 import { cn } from "@/lib/utils";
 import {
   getRoleLabelArabic,
@@ -47,6 +48,7 @@ export function Topbar({ currentRole, user, activeTeam, teams }: TopbarProps) {
   const [selectedTeam, setSelectedTeam] = useState<ShellTeamSummary | null>(activeTeam);
   const [switchingTeam, setSwitchingTeam] = useState(false);
   const [showBusyModal, setShowBusyModal] = useState(false);
+  const [connectingTelegram, setConnectingTelegram] = useState(false);
   const [busyUntil, setBusyUntil] = useState<Date | null>(
     user.busyUntil ? new Date(user.busyUntil) : null
   );
@@ -55,6 +57,21 @@ export function Topbar({ currentRole, user, activeTeam, teams }: TopbarProps) {
   const isBusy = Boolean(busyUntil && busyUntil > new Date());
   const isTelegramConnected = Boolean(user.telegramChatId);
   const isAdmin = currentRole === "TEAM_ADMIN" || currentRole === "MASTER_ADMIN";
+
+  const handleConnectTelegram = async () => {
+    if (connectingTelegram) return;
+    setConnectingTelegram(true);
+    try {
+      const res = await generateTelegramConnectUrl();
+      if (res.success && res.url) {
+        window.open(res.url, "_blank", "noopener,noreferrer");
+      }
+    } catch (err) {
+      console.error("[Topbar Telegram Link Error]", err);
+    } finally {
+      setConnectingTelegram(false);
+    }
+  };
 
   const handleSelectTeam = async (team: ShellTeamSummary) => {
     if (selectedTeam?.id === team.id || switchingTeam) return;
@@ -183,30 +200,31 @@ export function Topbar({ currentRole, user, activeTeam, teams }: TopbarProps) {
           </button>
 
           {/* Telegram Quick Status */}
-          <a
-            href={`https://t.me/VoluntheusBot?start=${user.id}`}
-            target="_blank"
-            rel="noreferrer"
-            title={
-              isTelegramConnected
-                ? "إشعارات تليجرام مفعلة"
-                : "اربط حسابك بتليجرام لاستلام التنبيهات الفورية"
-            }
-            className={cn(
-              "hidden lg:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors",
-              isTelegramConnected
-                ? "border-teal-200 bg-[#F0FDFA] text-[#0F766E] hover:bg-teal-100/70"
-                : "border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:bg-slate-100"
-            )}
-          >
-            <Send className="h-3.5 w-3.5 text-[#0D9488]" />
-            <span>{isTelegramConnected ? "تليجرام متصل" : "ربط تليجرام"}</span>
-            {isTelegramConnected ? (
+          {isTelegramConnected ? (
+            <a
+              href="https://t.me/VoluntheusBot"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="إشعارات تليجرام مفعلة"
+              className="hidden lg:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-teal-200 bg-[#F0FDFA] px-3 py-1.5 text-xs font-medium text-[#0F766E] hover:bg-teal-100/70 transition-colors"
+            >
+              <Send className="h-3.5 w-3.5 text-[#0D9488]" />
+              <span>تليجرام متصل</span>
               <CheckCircle2 className="h-3.5 w-3.5 text-[#0D9488]" />
-            ) : (
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={handleConnectTelegram}
+              disabled={connectingTelegram}
+              title="اربط حسابك بتليجرام لاستلام التنبيهات الفورية"
+              className="hidden lg:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-slate-100 transition-colors disabled:opacity-60 cursor-pointer"
+            >
+              <Send className="h-3.5 w-3.5 text-[#0D9488]" />
+              <span>{connectingTelegram ? "جاري التجهيز..." : "ربط تليجرام"}</span>
               <AlertCircle className="h-3.5 w-3.5 text-amber-600" />
-            )}
-          </a>
+            </button>
+          )}
 
           {/* User Profile Menu */}
           <DropdownMenu>
